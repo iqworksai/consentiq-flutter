@@ -157,7 +157,7 @@ All callbacks on `ConsentIQConfig` are optional.
 | `onReject(event)` | The visitor tapped Reject all. |
 | `onSave(event)` | The visitor saved a custom selection. |
 | `onClose()` | The visitor backed out with the back button, a swipe or a tap outside the sheet. Never fires on accept, reject, save or `hideSheet()`. |
-| `onError(error)` | The SDK recovered from a failure, such as the TCF page failing to load. `error.source` and `error.code` say what failed. A decision ConsentIQ refused for good (`400`, `403`, `404`, `409`, `422`, or any failure under Require CAPTCHA), or a restore refused with `403`, arrives as source `consent`, code `refused`, with the server's words in `error.message`. |
+| `onError(error)` | The SDK recovered from a failure, such as the TCF page failing to load. `error.source` and `error.code` say what failed. A decision ConsentIQ refused for good (`400`, `403`, `404`, `409`, `422`, or any failure under Require CAPTCHA), or a restore refused with `403`, arrives as source `consent`, code `refused`, with the server's words in `error.message`. A property config that could not be fetched (offline, DNS, a server error) arrives as source `config`, code `load`, with the reason in `error.message`. |
 
 ## IAB TCF
 

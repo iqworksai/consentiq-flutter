@@ -198,6 +198,35 @@ void main() {
       expect(logs.single, startsWith('[ConsentIQ] Failed to initialize'));
     });
 
+    test('config failure is reported through onError', () async {
+      final errors = <ConsentIQError>[];
+      final options =
+          ConsentIQConfig(propertyKey: testPropertyKey, onError: errors.add);
+
+      await captureLogs(
+          build(FakeServer(configStatus: 503), options: options).init);
+      expect(errors.single.source, 'config');
+      expect(errors.single.code, 'load');
+      expect(errors.single.message, 'HTTP 503');
+
+      errors.clear();
+      final offline = ConsentIQ(
+        options,
+        apiClient: ConsentIQApiClient(
+          propertyKey: testPropertyKey,
+          apiUrl: testApiUrl,
+          client: MockClient((request) async =>
+              throw http.ClientException('Failed host lookup', request.url)),
+        ),
+        storage: ConsentStorage(),
+      );
+      await captureLogs(offline.init);
+      expect(offline.isLoading, isFalse);
+      expect(errors.single.source, 'config');
+      expect(errors.single.code, 'load');
+      expect(errors.single.message, contains('Failed host lookup'));
+    });
+
     test('autoShow false never shows the sheet', () async {
       final consentIQ = build(
         FakeServer(),

@@ -112,7 +112,16 @@ class ConsentIQ extends ChangeNotifier {
     try {
       _subjectId = await _resolveSubjectId();
 
-      final config = await _api.getConfig();
+      final PropertyConfig config;
+      try {
+        config = await _api.getConfig();
+      } catch (e) {
+        options.onError?.call(ConsentIQError(
+            source: 'config',
+            code: 'load',
+            message: e is ConsentIQApiException ? e.message : '$e'));
+        rethrow;
+      }
       _config = config;
       _regulation = config.resolvedRegulation;
       _language = options.language ?? config.property.defaultLanguage ?? 'en';

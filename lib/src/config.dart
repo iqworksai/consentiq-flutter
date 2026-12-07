@@ -42,11 +42,13 @@ class ConsentIQError {
   });
 
   /// What failed: `tcf` for the IAB TCF page and its keys, `consent` for a
-  /// submission ConsentIQ refused, `config` for an option it cannot use.
+  /// submission ConsentIQ refused, `config` for the property config or an
+  /// option it cannot use.
   final String source;
 
   /// The failure, such as `timeout`, `load`, `key-store`, the hosted page's
-  /// own code, `refused` for a 403, or `invalid-subject-id`.
+  /// own code, `refused` for a 403, or `invalid-subject-id`. A property
+  /// config that could not be fetched is `config`, `load`.
   final String code;
 
   /// The server's own words, when it gave any.
