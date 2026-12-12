@@ -25,6 +25,7 @@ final List<String> tcfDecisionKeys = List.unmodifiable([
   'IABTCF_PublisherLegitimateInterests',
   'IABTCF_PublisherCustomPurposesConsents',
   'IABTCF_PublisherCustomPurposesLegitimateInterests',
+  'IABTCF_AddtlConsent',
   for (var id = 1; id <= tcfMaxPurposeId; id++) '$tcfRestrictionsKeyPrefix$id',
 ]);
 
