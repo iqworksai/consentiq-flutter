@@ -200,6 +200,31 @@ void main() {
       expect(keys.store.containsKey('IABTCF_PublisherRestrictions2'), isFalse);
     });
 
+    test(
+        'writes Additional Consent and removes it when a later decision lacks it',
+        () async {
+      await const TcfKeyStore()
+          .write({...decisionKeys(), 'IABTCF_AddtlConsent': '2~1.35.41~dv.9'});
+      expect(keys.store['IABTCF_AddtlConsent'], '2~1.35.41~dv.9');
+      expect(
+          keys.calls.single['remove'], isNot(contains('IABTCF_AddtlConsent')));
+
+      await const TcfKeyStore().write(decisionKeys());
+      expect(keys.calls.last['remove'], contains('IABTCF_AddtlConsent'));
+      expect(keys.store.containsKey('IABTCF_AddtlConsent'), isFalse);
+      expect(keys.store['IABTCF_TCString'], 'CQ-tc-string');
+    });
+
+    test('clearDecision and clearAll remove Additional Consent', () async {
+      keys.store['IABTCF_AddtlConsent'] = '2~1.35~dv.';
+      await const TcfKeyStore().clearDecision();
+      expect(keys.store.containsKey('IABTCF_AddtlConsent'), isFalse);
+
+      keys.store['IABTCF_AddtlConsent'] = '2~1.35~dv.';
+      await const TcfKeyStore().clearAll();
+      expect(keys.store.containsKey('IABTCF_AddtlConsent'), isFalse);
+    });
+
     test('writeGdprApplies and writeCmp write ints only', () async {
       await const TcfKeyStore().writeGdprApplies(false);
       await const TcfKeyStore().writeGdprApplies(true);
@@ -241,7 +266,7 @@ void main() {
       await const TcfKeyStore().clearDecision();
       expect(keys.calls.single['ints'], isEmpty);
       expect(keys.calls.single['strings'], isEmpty);
-      expect(keys.calls.single['remove'], hasLength(26));
+      expect(keys.calls.single['remove'], hasLength(27));
       expect(keys.store, kept);
     });
 
