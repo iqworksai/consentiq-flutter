@@ -1,4 +1,6 @@
-## Unreleased
+## 1.2.0
+
+1.0.1 and 1.1.0 were never published. 1.2.0 is the first release after 1.0.0 and also carries their changes.
 
 - A TCF decision writes Google's Additional Consent string, `IABTCF_AddtlConsent`, when the consent page sends it. A later decision without it removes the stored value, and `resetConsent()`, expired consent and turning TCF off remove it with the other TCF decision keys.
 - A property config that cannot be fetched (offline, DNS, a server error) fires `onError` with source `config`, code `load`, and the reason in `message`. It was only logged before.
