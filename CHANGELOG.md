@@ -1,4 +1,6 @@
-## Unreleased
+## 1.2.0
+
+1.0.1 and 1.1.0 were never published. 1.2.0 is the first release after 1.0.0 and also carries their changes.
 
 - A TCF decision writes Google's Additional Consent string, `IABTCF_AddtlConsent`, when the consent page sends it. A later decision without it removes the stored value, and `resetConsent()`, expired consent and turning TCF off remove it with the other TCF decision keys.
 - A property config that cannot be fetched (offline, DNS, a server error) fires `onError` with source `config`, code `load`, and the reason in `message`. It was only logged before.
@@ -6,7 +8,8 @@
 - The local cache is written before the post and belongs to its subject id; a different subject id shows the sheet again.
 - `identityToken` is sent only with a subject id you supply. `FormConsent` takes `identityFor` and sends the signed identifier when the subject is that identifier written differently.
 - A restore refused with `403` drops the local cache, fires `onError` and shows the sheet.
-- `FormConsent` no longer throws for a subject id containing `:`; `submit()` logs it and returns `null`, as on iOS and Android.
+- `FormConsent.submit()` refuses a subject id containing `:`: it logs why and returns `null`, as on iOS and Android.
+- `ConsentStorage` and `ConsentIQApiClient` gained methods, so test fakes that implement them must add these. `ConsentStorage` gained `loadConsentFor`, `saveConsentFor`, `isUnrecorded`, `markUnrecorded`, `clearUnrecorded`, `loadTcf`, `saveTcf`, `clearTcf`, `loadTcfCmpWritten`, `saveTcfCmpWritten`, `clearTcfCmpWritten`, `loadPending`, `savePending` and `clearPending`. `ConsentIQApiClient` now implements `AttestationServer` (`appAttestChallenge`, `registerAppAttestKey`). Its `getConsent` takes `{String? identityToken}`, and `submitConsent` takes `captchaToken`, `identityToken`, `subjectSource` and `noticeVersion`.
 - The in-app TCF page receives the `identityToken` for a subject id you supply.
 - A TCF decision the in-app page reports as not recorded (`recorded: false`) still applies for the session, but its stored TC record and local cache are dropped, `onError` fires (`consent`, `refused`, with the status when there was one) in place of `onConsentChange`, and the next launch asks again. It is not kept for a resend, which could not carry its TC string.
 
