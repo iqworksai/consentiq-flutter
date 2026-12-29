@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'captcha.dart';
 import 'config.dart';
 import 'consent_sheet.dart' show defaultPrimaryColor;
+import 'countries.dart';
 import 'log.dart';
 import 'page_consent.dart';
 import 'web_view.dart';
@@ -44,7 +45,8 @@ class PageConsentForm extends StatefulWidget {
   /// default when the page does not offer it.
   final String? language;
 
-  /// The person's email or phone, when the app already knows it.
+  /// The person's email or phone, when the app already knows it. The page's
+  /// `identifierFieldMode` can then lock or hide the field.
   final String? identifier;
 
   /// Your server's signature for the person, sent unread.
@@ -83,7 +85,9 @@ class _PageConsentFormState extends State<PageConsentForm> {
   bool _hostedOpened = false;
   Uri? _unopenedLink;
   RecordedPageConsent? _recorded;
+  String? _country;
   int _loads = 0;
+  int _person = 0;
 
   @override
   void initState() {
@@ -105,21 +109,45 @@ class _PageConsentFormState extends State<PageConsentForm> {
   @override
   void didUpdateWidget(PageConsentForm old) {
     super.didUpdateWidget(old);
-    if (old.token != widget.token ||
+    final newPerson = old.token != widget.token ||
         old.apiUrl != widget.apiUrl ||
-        old.identityToken != widget.identityToken ||
+        old.identifier != widget.identifier ||
+        old.identityToken != widget.identityToken;
+    if (newPerson ||
         old.propertyKey != widget.propertyKey ||
         old.client != widget.client) {
       _pageConsent.close();
       _pageConsent = _create();
-      _recorded = null;
-      _noticeOpenedAt = null;
-      _hostedOpened = false;
+    }
+    if (newPerson) {
+      _startOver();
       unawaited(_load(widget.language, inBuild: true));
     } else if (old.language != widget.language) {
       unawaited(_load(widget.language, inBuild: true));
     }
   }
+
+  // Nothing of the previous person survives, the loaded page included, so a
+  // failed load of a new token never leaves the old page submittable.
+  void _startOver() {
+    _person++;
+    _page = null;
+    _choices = const {};
+    _noticeOpenedAt = null;
+    _identifier.text = widget.identifier ?? '';
+    _recorded = null;
+    _fieldError = null;
+    _error = null;
+    _submitting = false;
+    _hostedOpened = false;
+    _unopenedLink = null;
+    _country = null;
+  }
+
+  IdentifierFieldMode _fieldMode(ConsentPage page) =>
+      (widget.identifier ?? '').trim().isEmpty
+          ? IdentifierFieldMode.editable
+          : page.identifierFieldMode;
 
   @override
   void dispose() {
@@ -141,13 +169,18 @@ class _PageConsentFormState extends State<PageConsentForm> {
     try {
       final page = await _pageConsent.load(language: language);
       if (!mounted || attempt != _loads) return;
+      if (_recorded != null) {
+        setState(() => _loading = false);
+        return;
+      }
+      final seed = page.defaultCountry;
       setState(() {
         _page = page;
         _loading = false;
         _choices = {
-          for (final item in page.items)
-            item.id: item.isRequired || (_choices[item.id] ?? false),
+          for (final item in page.items) item.id: _choices[item.id] ?? false,
         };
+        _country ??= isoCountries.containsKey(seed) ? seed : null;
       });
       if (page.requiresHostedPage && !_hostedOpened) {
         _hostedOpened = true;
@@ -215,36 +248,50 @@ class _PageConsentFormState extends State<PageConsentForm> {
     if (_submitting) return;
     final labels = page.labels;
     final isPhone = page.identifierType == PageIdentifierType.phone;
+    final hidden = _fieldMode(page) == IdentifierFieldMode.hidden;
     final identifier = _identifier.text.trim();
+    final invalid = isPhone ? labels.errInvalidPhone : labels.errInvalidEmail;
+    void showInvalid() => hidden ? _error = invalid : _fieldError = invalid;
     setState(() {
       _error = null;
       _fieldError = null;
     });
-    if (!isValidPageIdentifier(identifier, page.identifierType)) {
-      setState(() => _fieldError =
-          isPhone ? labels.errInvalidPhone : labels.errInvalidEmail);
+    if (!refusal &&
+        page.items.any((i) => i.isRequired && !(_choices[i.id] ?? false))) {
+      setState(() => _error = labels.errTickRequired);
       return;
     }
+    if (!isValidPageIdentifier(identifier, page.identifierType)) {
+      setState(showInvalid);
+      return;
+    }
+    // A country the person never saw is never sent.
+    final country = hidden ? '' : _country ?? '';
+    final person = _person;
     setState(() => _submitting = true);
     try {
       final recorded = refusal
-          ? await _pageConsent.refuse(page, identifier: identifier)
+          ? await _pageConsent.refuse(
+              page,
+              identifier: identifier,
+              phoneCountry: country,
+            )
           : await _pageConsent.submit(
               page,
               identifier: identifier,
               consents: Map.of(_choices),
               noticeOpenedAt: _noticeOpenedAt,
+              phoneCountry: country,
             );
-      if (!mounted) return;
+      if (!mounted || person != _person) return;
       setState(() => _recorded = recorded);
       widget.onRecorded?.call(recorded);
     } on PageConsentException catch (e) {
-      if (!mounted) return;
+      if (!mounted || person != _person) return;
       setState(() {
         switch (e.code) {
           case 'invalid_identifier':
-            _fieldError =
-                isPhone ? labels.errInvalidPhone : labels.errInvalidEmail;
+            showInvalid();
           case 'captcha_failed':
             _error = labels.errCaptcha;
           case 'network':
@@ -259,7 +306,9 @@ class _PageConsentFormState extends State<PageConsentForm> {
       });
       widget.onError?.call(e);
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted && person == _person) {
+        setState(() => _submitting = false);
+      }
     }
   }
 
@@ -416,6 +465,7 @@ class _PageConsentFormState extends State<PageConsentForm> {
     }
 
     final isPhone = page.identifierType == PageIdentifierType.phone;
+    final fieldMode = _fieldMode(page);
     final notice = page.noticeUrl;
     final noticeBlocks = page.requireNoticeView && _noticeOpenedAt == null;
     final busy = _submitting || _loading;
@@ -429,8 +479,8 @@ class _PageConsentFormState extends State<PageConsentForm> {
           key: ValueKey('consentiq-page-item-${item.id}'),
           item: item,
           labels: labels,
-          value: item.isRequired || (_choices[item.id] ?? false),
-          onChanged: item.isRequired || busy
+          value: _choices[item.id] ?? false,
+          onChanged: busy
               ? null
               : (value) => setState(
                     () => _choices = {..._choices, item.id: value},
@@ -463,22 +513,41 @@ class _PageConsentFormState extends State<PageConsentForm> {
         ),
         if (_unopenedLink == notice) _LinkText(notice),
       ],
-      const SizedBox(height: 16),
-      TextField(
-        key: const ValueKey('consentiq-page-identifier'),
-        controller: _identifier,
-        enabled: !busy,
-        keyboardType:
-            isPhone ? TextInputType.phone : TextInputType.emailAddress,
-        autocorrect: false,
-        textInputAction: TextInputAction.done,
-        decoration: InputDecoration(
-          labelText: isPhone ? labels.phone : labels.email,
-          hintText: isPhone ? labels.phonePlaceholder : labels.emailPlaceholder,
-          errorText: _fieldError,
-          border: const OutlineInputBorder(),
+      if (fieldMode != IdentifierFieldMode.hidden) ...[
+        const SizedBox(height: 16),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (isPhone) ...[
+              _CountryPicker(
+                value: _country,
+                onChanged:
+                    busy ? null : (code) => setState(() => _country = code),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: TextField(
+                key: const ValueKey('consentiq-page-identifier'),
+                controller: _identifier,
+                enabled: !busy && fieldMode != IdentifierFieldMode.readonly,
+                keyboardType:
+                    isPhone ? TextInputType.phone : TextInputType.emailAddress,
+                autocorrect: false,
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  labelText: isPhone ? labels.phone : labels.email,
+                  hintText: isPhone
+                      ? labels.phonePlaceholder
+                      : labels.emailPlaceholder,
+                  errorText: _fieldError,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
         ),
-      ),
+      ],
       if (_error != null) ...[
         const SizedBox(height: 12),
         Text(
@@ -587,6 +656,49 @@ class _Tag extends StatelessWidget {
                 color: scheme.primary,
                 fontWeight: FontWeight.w600,
               ),
+        ),
+      ),
+    );
+  }
+}
+
+final List<MapEntry<String, String>> _countriesByName =
+    isoCountries.entries.toList()..sort((a, b) => a.value.compareTo(b.value));
+
+/// The phone's country, shown by its ISO code and listed by name.
+class _CountryPicker extends StatelessWidget {
+  const _CountryPicker({required this.value, required this.onChanged});
+
+  final String? value;
+  final ValueChanged<String?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 104,
+      child: InputDecorator(
+        decoration: const InputDecoration(
+          border: OutlineInputBorder(),
+          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            key: const ValueKey('consentiq-page-country'),
+            value: value,
+            isExpanded: true,
+            menuMaxHeight: 400,
+            onChanged: onChanged,
+            selectedItemBuilder: (_) => [
+              for (final entry in _countriesByName) Text(entry.key),
+            ],
+            items: [
+              for (final entry in _countriesByName)
+                DropdownMenuItem<String>(
+                  value: entry.key,
+                  child: Text('${entry.value} (${entry.key})'),
+                ),
+            ],
+          ),
         ),
       ),
     );

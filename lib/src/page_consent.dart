@@ -16,6 +16,11 @@ import 'log.dart';
 
 enum PageIdentifierType { email, phone }
 
+/// How the form shows an identifier the app passed in
+/// (`branding.presentation.identifierFieldMode`). Without one passed, the
+/// field is editable whatever the mode.
+enum IdentifierFieldMode { editable, readonly, hidden }
+
 /// Why a consent page must be completed on the hosted page rather than drawn
 /// by this SDK.
 enum HostedPageReason {
@@ -171,6 +176,7 @@ class ConsentPage {
     this.recordRefusals = false,
     this.requireCaptcha = false,
     this.hideLanguageSwitcher = false,
+    this.identifierFieldMode = IdentifierFieldMode.editable,
     this.labels = const PageConsentLabels(),
     required this.hostedPageUrl,
     this.hostedPageReasons = const [],
@@ -216,6 +222,11 @@ class ConsentPage {
       recordRefusals: asBool(json['recordRefusals']),
       requireCaptcha: asBool(json['requireCaptcha']),
       hideLanguageSwitcher: asBool(presentation['hideLanguageSwitcher']),
+      identifierFieldMode: switch (presentation['identifierFieldMode']) {
+        'readonly' => IdentifierFieldMode.readonly,
+        'hidden' => IdentifierFieldMode.hidden,
+        _ => IdentifierFieldMode.editable,
+      },
       labels: PageConsentLabels.fromJson(content['ui']),
       hostedPageUrl: Uri.parse(
         '$base/portal/consent/${Uri.encodeComponent(token)}',
@@ -232,7 +243,8 @@ class ConsentPage {
   final bool isRtl;
   final PageIdentifierType identifierType;
 
-  /// ISO 3166 alpha-2, sent as `phoneCountry` with a phone typed without `+`.
+  /// ISO 3166 alpha-2 for the visitor's IP country: where a phone country
+  /// picker starts. It is never sent unless the person or the app chose it.
   final String? defaultCountry;
   final String companyName;
   final String? logoUrl;
@@ -253,6 +265,7 @@ class ConsentPage {
   final bool recordRefusals;
   final bool requireCaptcha;
   final bool hideLanguageSwitcher;
+  final IdentifierFieldMode identifierFieldMode;
   final PageConsentLabels labels;
 
   /// The hosted consent page, for the system browser.
@@ -478,11 +491,14 @@ class PageConsent {
 
   /// Records the person's choice of each item. Every required item must be
   /// granted. [noticeOpenedAt] is when they opened the privacy notice.
+  /// [phoneCountry] (ISO 3166 alpha-2, default [ConsentPage.defaultCountry])
+  /// is sent with a phone typed without `+`; show it to the person.
   Future<RecordedPageConsent> submit(
     ConsentPage page, {
     required String identifier,
     required Map<String, bool> consents,
     DateTime? noticeOpenedAt,
+    String? phoneCountry,
   }) async {
     _requireDrawable(page);
     if (page.requireNoticeView && noticeOpenedAt == null) {
@@ -507,6 +523,7 @@ class PageConsent {
       consents: chosen,
       refusal: false,
       noticeOpenedAt: noticeOpenedAt,
+      phoneCountry: phoneCountry,
     );
   }
 
@@ -515,6 +532,7 @@ class PageConsent {
   Future<RecordedPageConsent> refuse(
     ConsentPage page, {
     required String identifier,
+    String? phoneCountry,
   }) async {
     _requireDrawable(page);
     if (!page.recordRefusals) {
@@ -528,6 +546,7 @@ class PageConsent {
       identifier: identifier,
       consents: {for (final item in page.items) item.id: false},
       refusal: true,
+      phoneCountry: phoneCountry,
     );
   }
 
@@ -541,6 +560,7 @@ class PageConsent {
     required Map<String, bool> consents,
     required bool refusal,
     DateTime? noticeOpenedAt,
+    String? phoneCountry,
   }) async {
     final value = identifier.trim();
     if (!isValidPageIdentifier(value, page.identifierType)) {
@@ -550,11 +570,14 @@ class PageConsent {
       );
     }
     final isPhone = page.identifierType == PageIdentifierType.phone;
-    final country = page.defaultCountry;
+    final country = (phoneCountry ?? page.defaultCountry)?.trim().toUpperCase();
     final body = <String, Object?>{
       'token': page.token,
       if (isPhone) 'phone': value else 'email': value,
-      if (isPhone && country != null && !value.startsWith('+'))
+      if (isPhone &&
+          country != null &&
+          country.isNotEmpty &&
+          !value.startsWith('+'))
         'phoneCountry': country,
       'consentItemConsents': consents,
       if (refusal) 'refusal': true,

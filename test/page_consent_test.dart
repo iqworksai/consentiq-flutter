@@ -27,6 +27,17 @@ PageConsent pageConsent(
 Future<ConsentPage> loaded(PageServer server, [FakeCaptcha? captcha]) =>
     pageConsent(server, captcha: captcha).load();
 
+ConsentPage consentPageWith(ConsentPage page, {required bool recordRefusals}) =>
+    ConsentPage(
+      token: page.token,
+      language: page.language,
+      identifierType: page.identifierType,
+      defaultCountry: page.defaultCountry,
+      items: page.items,
+      recordRefusals: recordRefusals,
+      hostedPageUrl: page.hostedPageUrl,
+    );
+
 Matcher pageError(String code) =>
     isA<PageConsentException>().having((e) => e.code, 'code', code);
 
@@ -362,6 +373,18 @@ void main() {
       expect(server.collects[1].json['phone'], '+91 98765 43210');
       expect(server.collects[1].json.containsKey('phoneCountry'), isFalse);
 
+      await consent.submit(page,
+          identifier: '98765 43210',
+          consents: {requiredItemId: true},
+          phoneCountry: 'id');
+      await consent.refuse(
+        consentPageWith(page, recordRefusals: true),
+        identifier: '98765 43210',
+        phoneCountry: '',
+      );
+      expect(server.collects[2].json['phoneCountry'], 'ID');
+      expect(server.collects[3].json.containsKey('phoneCountry'), isFalse);
+
       final noCountry = PageServer(
         page: consentPointJson((json) => json['identifierType'] = 'phone'),
       );
@@ -640,6 +663,12 @@ void main() {
         throwsA(pageError('network')),
       );
     });
+  });
+
+  test('isoCountries lists every ISO 3166-1 alpha-2 code once', () {
+    expect(isoCountries, hasLength(249));
+    expect(isoCountries.keys.every(RegExp(r'^[A-Z]{2}$').hasMatch), isTrue);
+    expect(isoCountries['IN'], 'India');
   });
 
   test('isValidPageIdentifier', () {

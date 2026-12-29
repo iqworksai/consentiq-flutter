@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:consentiq/consentiq.dart';
 import 'package:consentiq/src/attestation.dart';
 import 'package:consentiq/src/page_consent.dart' show deviceLanguage;
@@ -20,20 +22,21 @@ class Events {
   final List<ConsentPage> hosted = [];
 }
 
-Future<Events> pumpForm(
-  WidgetTester tester,
-  PageServer server, {
+Widget formApp(
+  PageServer server,
+  Events events, {
+  String token = testPageToken,
   String? identifier,
+  String? language,
   FakeCaptcha? captcha,
   bool hostedHandler = true,
-}) async {
-  final events = Events();
-  await tester.pumpWidget(
+}) =>
     MaterialApp(
       home: Scaffold(
         body: PageConsentForm(
-          token: testPageToken,
+          token: token,
           apiUrl: testApiUrl,
+          language: language,
           identifier: identifier,
           client: server.client,
           captchaTokenSource: (captcha ?? FakeCaptcha()).call,
@@ -42,11 +45,47 @@ Future<Events> pumpForm(
           onHostedPage: hostedHandler ? events.hosted.add : null,
         ),
       ),
-    ),
-  );
+    );
+
+Future<Events> pumpForm(
+  WidgetTester tester,
+  PageServer server, {
+  String? identifier,
+  FakeCaptcha? captcha,
+  bool hostedHandler = true,
+}) async {
+  final events = Events();
+  await tester.pumpWidget(formApp(
+    server,
+    events,
+    identifier: identifier,
+    captcha: captcha,
+    hostedHandler: hostedHandler,
+  ));
   await tester.pumpAndSettle();
   return events;
 }
+
+Future<void> grantRequired(WidgetTester tester) async {
+  await tapVisible(tester, find.text('Student onboarding'));
+}
+
+Map<String, dynamic> phonePage({
+  String? defaultCountry = 'IN',
+  String? fieldMode,
+}) =>
+    consentPointJson((json) {
+      json['identifierType'] = 'phone';
+      json['defaultCountry'] = defaultCountry;
+      if (fieldMode != null) {
+        presentationOf(json)['identifierFieldMode'] = fieldMode;
+      }
+    });
+
+const Key countryKey = ValueKey('consentiq-page-country');
+
+String? countryOf(WidgetTester tester) =>
+    tester.widget<DropdownButton<String>>(find.byKey(countryKey)).value;
 
 SwitchListTile switchOf(WidgetTester tester, String itemId) =>
     tester.widget<SwitchListTile>(find.descendant(
@@ -84,7 +123,7 @@ void main() {
         const MethodChannel('plugins.flutter.io/url_launcher'), null);
   });
 
-  testWidgets('draws the page with its required item on and locked',
+  testWidgets('draws the page with every item off and switchable',
       (tester) async {
     await pumpForm(tester, PageServer());
 
@@ -99,19 +138,37 @@ void main() {
     expect(find.byKey(rejectKey), findsNothing);
     expect(find.text('Open the privacy notice to continue.'), findsNothing);
 
-    final required = switchOf(tester, requiredItemId);
-    expect(required.value, isTrue);
-    expect(required.onChanged, isNull);
-    final optional = switchOf(tester, optionalItemId);
-    expect(optional.value, isFalse);
-    expect(optional.onChanged, isNotNull);
+    for (final id in [requiredItemId, optionalItemId]) {
+      expect(switchOf(tester, id).value, isFalse);
+      expect(switchOf(tester, id).onChanged, isNotNull);
+    }
 
     await tester.tap(find.text('Student onboarding'));
     await tester.pump();
     expect(switchOf(tester, requiredItemId).value, isTrue);
+    await tester.tap(find.text('Student onboarding'));
+    await tester.pump();
+    expect(switchOf(tester, requiredItemId).value, isFalse);
     await tester.tap(find.text('Marketing communications'));
     await tester.pump();
     expect(switchOf(tester, optionalItemId).value, isTrue);
+  });
+
+  testWidgets('Accept with a required item off says so and sends nothing',
+      (tester) async {
+    final server = PageServer();
+    await pumpForm(tester, server, identifier: 'person@example.com');
+
+    await tapVisible(tester, find.byKey(acceptKey));
+
+    expect(find.text('Please select all required items to continue.'),
+        findsOneWidget);
+    expect(server.collects, isEmpty);
+
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(server.collects.single.json['consentItemConsents'],
+        {requiredItemId: true, optionalItemId: false});
   });
 
   testWidgets('submits and shows the recorded state', (tester) async {
@@ -119,6 +176,7 @@ void main() {
     final events = await pumpForm(tester, server);
 
     await tester.tap(find.text('Marketing communications'));
+    await grantRequired(tester);
     await tester.enterText(find.byKey(identifierKey), 'person@example.com');
     await tapVisible(tester, find.byKey(acceptKey));
 
@@ -152,6 +210,7 @@ void main() {
     expect(acceptButton(tester).onPressed, isNotNull);
     expect(find.text('Open the privacy notice to continue.'), findsNothing);
 
+    await grantRequired(tester);
     await tapVisible(tester, find.byKey(acceptKey));
     final msAgo = server.collects.single.json['noticeOpenedMsAgo'];
     expect(msAgo, isA<int>());
@@ -196,6 +255,7 @@ void main() {
     final server = PageServer();
     await pumpForm(tester, server, identifier: 'nope');
 
+    await grantRequired(tester);
     await tapVisible(tester, find.byKey(acceptKey));
 
     expect(find.text('Please enter a valid email address.'), findsOneWidget);
@@ -209,6 +269,7 @@ void main() {
     await pumpForm(tester, server, identifier: '12');
 
     expect(find.text('Phone number'), findsOneWidget);
+    await grantRequired(tester);
     await tapVisible(tester, find.byKey(acceptKey));
     expect(find.text('Please enter a valid phone number.'), findsOneWidget);
   });
@@ -235,6 +296,7 @@ void main() {
       final server = PageServer(collect: [() => problem(status, code, field)]);
       final events =
           await pumpForm(tester, server, identifier: 'person@example.com');
+      await grantRequired(tester);
       await tapVisible(tester, find.byKey(acceptKey));
       expect(find.text(label), findsOneWidget, reason: code);
       expect(events.errors.single.statusCode, status);
@@ -246,6 +308,7 @@ void main() {
   testWidgets('no answer shows the network label', (tester) async {
     final events = await pumpForm(tester, PageServer(throwOnCollect: true),
         identifier: 'person@example.com');
+    await grantRequired(tester);
     await tapVisible(tester, find.byKey(acceptKey));
     expect(find.text('Network error. Please try again.'), findsOneWidget);
     expect(events.errors.single.code, 'network');
@@ -345,6 +408,176 @@ void main() {
 
     expect(server.requests.last.request.url.queryParameters['lang'], 'hi');
     expect(switchOf(tester, optionalItemId).value, isTrue);
+  });
+
+  testWidgets('a phone page shows the country it sends, and can change it',
+      (tester) async {
+    final server = PageServer(page: phonePage());
+    await pumpForm(tester, server, identifier: '98765 43210');
+    expect(countryOf(tester), 'IN');
+    expect(find.text('IN'), findsOneWidget);
+
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(server.collects.single.json['phoneCountry'], 'IN');
+    await tester.pumpWidget(const SizedBox());
+
+    final changed = PageServer(page: phonePage());
+    await pumpForm(tester, changed, identifier: '98765 43210');
+    await tapVisible(tester, find.byKey(countryKey));
+    await tester.tap(find.text('Iceland (IS)').last);
+    await tester.pumpAndSettle();
+    expect(countryOf(tester), 'IS');
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(changed.collects.single.json['phoneCountry'], 'IS');
+  });
+
+  testWidgets('a number with + or no country sends no phoneCountry',
+      (tester) async {
+    final plus = PageServer(page: phonePage());
+    await pumpForm(tester, plus, identifier: '+91 98765 43210');
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(plus.collects.single.json.containsKey('phoneCountry'), isFalse);
+    await tester.pumpWidget(const SizedBox());
+
+    final none = PageServer(page: phonePage(defaultCountry: null));
+    await pumpForm(tester, none, identifier: '98765 43210');
+    expect(countryOf(tester), isNull);
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(none.collects.single.json.containsKey('phoneCountry'), isFalse);
+  });
+
+  testWidgets('identifierFieldMode locks or hides a passed identifier',
+      (tester) async {
+    TextField field() => tester.widget<TextField>(find.byKey(identifierKey));
+
+    final readonly = PageServer(
+      page: consentPointJson(
+        (json) => presentationOf(json)['identifierFieldMode'] = 'readonly',
+      ),
+    );
+    await pumpForm(tester, readonly, identifier: 'person@example.com');
+    expect(field().enabled, isFalse);
+    expect(field().controller!.text, 'person@example.com');
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(readonly.collects.single.json['email'], 'person@example.com');
+    await tester.pumpWidget(const SizedBox());
+
+    final noIdentifier = PageServer(
+      page: consentPointJson(
+        (json) => presentationOf(json)['identifierFieldMode'] = 'readonly',
+      ),
+    );
+    await pumpForm(tester, noIdentifier);
+    expect(field().enabled, isTrue);
+    await tester.pumpWidget(const SizedBox());
+
+    final hidden = PageServer(page: phonePage(fieldMode: 'hidden'));
+    await pumpForm(tester, hidden, identifier: '98765 43210');
+    expect(find.byKey(identifierKey), findsNothing);
+    expect(find.byKey(countryKey), findsNothing);
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    final body = hidden.collects.single.json;
+    expect(body['phone'], '98765 43210');
+    expect(body.containsKey('phoneCountry'), isFalse);
+  });
+
+  testWidgets('a hidden invalid identifier is reported above the buttons',
+      (tester) async {
+    final server = PageServer(
+      page: consentPointJson(
+        (json) => presentationOf(json)['identifierFieldMode'] = 'hidden',
+      ),
+    );
+    await pumpForm(tester, server, identifier: 'nope');
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(find.text('Please enter a valid email address.'), findsOneWidget);
+    expect(server.collects, isEmpty);
+  });
+
+  testWidgets('a new identifier starts the form over', (tester) async {
+    final server = PageServer();
+    final events = Events();
+    await tester
+        .pumpWidget(formApp(server, events, identifier: 'first@example.com'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marketing communications'));
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(find.text('Thank you'), findsOneWidget);
+
+    await tester
+        .pumpWidget(formApp(server, events, identifier: 'second@example.com'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Thank you'), findsNothing);
+    expect(switchOf(tester, requiredItemId).value, isFalse);
+    expect(switchOf(tester, optionalItemId).value, isFalse);
+    expect(
+      tester.widget<TextField>(find.byKey(identifierKey)).controller!.text,
+      'second@example.com',
+    );
+  });
+
+  testWidgets('a new token that fails to load leaves nothing to submit',
+      (tester) async {
+    final events = Events();
+    await tester.pumpWidget(formApp(PageServer(), events));
+    await tester.pumpAndSettle();
+    await grantRequired(tester);
+
+    await tester.pumpWidget(formApp(
+      PageServer(pageStatus: 404),
+      events,
+      token: '22222222-2222-4222-8222-222222222222',
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(acceptKey), findsNothing);
+    expect(find.text('Network error. Please try again.'), findsOneWidget);
+    expect(events.errors.single.code, 'not_found');
+  });
+
+  testWidgets('choices stay put while a submit is in flight', (tester) async {
+    final answer = Completer<void>();
+    final server = PageServer(beforeCollect: () => answer.future);
+    await pumpForm(tester, server, identifier: 'person@example.com');
+    await grantRequired(tester);
+
+    await tester.ensureVisible(find.byKey(acceptKey));
+    await tester.tap(find.byKey(acceptKey));
+    await tester.pump();
+    expect(switchOf(tester, optionalItemId).onChanged, isNull);
+    expect(switchOf(tester, requiredItemId).onChanged, isNull);
+
+    answer.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Thank you'), findsOneWidget);
+  });
+
+  testWidgets('a language load after a recorded consent is ignored',
+      (tester) async {
+    final server = PageServer();
+    final events = Events();
+    await tester
+        .pumpWidget(formApp(server, events, identifier: 'person@example.com'));
+    await tester.pumpAndSettle();
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+
+    await tester.pumpWidget(formApp(server, events,
+        identifier: 'person@example.com', language: 'hi'));
+    await tester.pumpAndSettle();
+
+    expect(server.requests.last.request.url.queryParameters['lang'], 'hi');
+    expect(find.text('Thank you'), findsOneWidget);
+    expect(find.byKey(acceptKey), findsNothing);
   });
 
   testWidgets('a failed load can be retried', (tester) async {

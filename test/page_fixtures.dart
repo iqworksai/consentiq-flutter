@@ -49,12 +49,16 @@ class PageServer {
     List<http.Response Function()>? collect,
     this.throwOnCollect = false,
     this.echoLanguage = false,
+    this.beforeCollect,
   })  : page = page ?? consentPointJson(),
         _collect = collect ?? [() => jsonResponse(recordedBody, 200)];
 
   final Map<String, dynamic> page;
   final int pageStatus;
   final bool throwOnCollect;
+
+  /// Runs while a collect is in flight, before it is answered.
+  final Future<void> Function()? beforeCollect;
 
   /// Answers in the language asked for when the page offers it, else in
   /// English, as the server does.
@@ -80,6 +84,7 @@ class PageServer {
           );
         }
         if (path == '/api/public/collect' && request.method == 'POST') {
+          await beforeCollect?.call();
           if (throwOnCollect) throw http.ClientException('offline');
           final index = (collects.length - 1).clamp(0, _collect.length - 1);
           return _collect[index]();

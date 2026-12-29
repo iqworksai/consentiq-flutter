@@ -11,11 +11,13 @@ export 'src/consent_sheet.dart'
     show ConsentSheet, defaultPrimaryColor, noticeUriWithLanguage;
 export 'src/consent_state.dart';
 export 'src/form_consent.dart';
+export 'src/countries.dart';
 export 'src/models.dart';
 export 'src/page_consent.dart'
     show
         ConsentPage,
         HostedPageReason,
+        IdentifierFieldMode,
         PageConsent,
         PageConsentException,
         PageConsentItem,

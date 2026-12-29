@@ -178,7 +178,7 @@ Scaffold(
 )
 ```
 
-`PageConsentForm` loads the page and draws its logo and company name, intro, each item with a switch (required items are on and locked, tagged with the page's own label), the consent statement, the privacy notice link, the email or phone field and Accept. Reject appears only when your organization records refusals. Every label comes from the page, in its language, and right-to-left languages are laid out right to left. When the page requires the notice to be opened, Accept stays off until the system has opened the link. If it cannot open it (no browser), the notice stays unopened, the link is shown as text the person can copy, and `onError` receives `browser_unavailable`; a hosted page that cannot open is shown the same way. Errors show the page's own messages, and a recorded consent shows its thank-you text. It also takes `language`, `identityToken`, `propertyKey` and `onHostedPage`.
+`PageConsentForm` loads the page and draws its logo and company name, intro, each item with a switch, the consent statement, the privacy notice link, the email or phone field and Accept. Consent is affirmative: every item starts off, required ones included (tagged with the page's own label), and Accept with a required item off shows the page's message and sends nothing. A phone page shows a country picker next to the number, starting at the visitor's country (`defaultCountry`); the chosen country is sent only for a number typed without `+`. When you pass `identifier`, the page's identifier field setting can show it locked (`readonly`) or not at all (`hidden`); without one the field is editable. A change of `token`, `apiUrl`, `identifier` or `identityToken` starts the form over for a new person; a change of `language` keeps the choices. Reject appears only when your organization records refusals. Every label comes from the page, in its language, and right-to-left languages are laid out right to left. When the page requires the notice to be opened, Accept stays off until the system has opened the link. If it cannot open it (no browser), the notice stays unopened, the link is shown as text the person can copy, and `onError` receives `browser_unavailable`; a hosted page that cannot open is shown the same way. Errors show the page's own messages, and a recorded consent shows its thank-you text. It also takes `language`, `identityToken`, `propertyKey` and `onHostedPage`.
 
 ### Headless
 
@@ -191,18 +191,22 @@ if (page.requiresHostedPage) {
   await launchUrl(page.hostedPageUrl, mode: LaunchMode.externalApplication);
   return;
 }
-// Draw page.items, page.statement and page.noticeUrl with page.labels.
+// Draw page.items (all off to start), page.statement and page.noticeUrl
+// with page.labels, and collect what the person switched on.
 final recorded = await pageConsent.submit(
   page,
-  identifier: 'person@example.com',
-  consents: {for (final item in page.items) item.id: item.isRequired},
+  identifier: '98765 43210',
+  consents: switchedOn, // {itemId: bool}, as the person chose
   noticeOpenedAt: noticeOpenedAt, // when the person opened the notice
+  phoneCountry: chosenCountry, // shown to the person; defaults to defaultCountry
 );
 ```
 
 `load()` always asks for a base language code (`hi-IN` asks for `hi`): the `language` you name, or else the device's language unless the page turned the visitor's language off. When the page does not offer that language, it loads once more in the page's default language.
 
-`refuse(page, identifier: ...)` records a refusal, only where `page.recordRefusals` is true. ConsentIQ does not enforce "must open the notice" for an app, so the SDK does: when `page.requireNoticeView` is true, `submit` without `noticeOpenedAt` fails with `notice_not_opened`. Keep your submit button off until the person has opened `page.noticeUrl`, and pass that time as `noticeOpenedAt`. A refusal needs no notice.
+`refuse(page, identifier: ...)` records a refusal, only where `page.recordRefusals` is true. ConsentIQ does not enforce "must open the notice" for an app, so the SDK does: when `page.requireNoticeView` is true, `submit` without `noticeOpenedAt` fails with `notice_not_opened`. Keep your submit button off until the person has opened `page.noticeUrl`, and pass that time as `noticeOpenedAt`. A refusal needs no notice. Never pre-grant an item for the person, required ones included.
+
+On a phone page, `phoneCountry` (ISO 3166-1 alpha-2) is sent with a number typed without `+`. It defaults to `page.defaultCountry`, the visitor's IP country, so show the country you send and let the person change it; pass `''` to send none. `isoCountries` lists the codes with English names.
 
 Before sending, the SDK also refuses an email or phone of the wrong shape (a phone has 7 to 15 digits, with an optional `+`), a required item not granted, a refusal where refusals are not recorded, and any submission on a page that needs the hosted page (`hosted_page_required`).
 
