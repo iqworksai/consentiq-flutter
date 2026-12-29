@@ -357,6 +357,27 @@ class PageConsentException implements Exception {
 String Function() deviceLanguage =
     () => PlatformDispatcher.instance.locale.languageCode;
 
+/// The clock notice open times are taken and judged by; a test may replace
+/// it.
+DateTime Function() pageConsentClock = DateTime.now;
+
+/// How long each page consent request may take: Android's 10 s to connect
+/// plus 15 s to read. A test may replace it.
+@visibleForTesting
+Duration pageRequestTimeout = const Duration(seconds: 25);
+
+const Duration _noticeMaxAge = Duration(hours: 24);
+const Duration _noticeClockSkew = Duration(seconds: 60);
+
+/// Whether ConsentIQ keeps a notice opened at [openedAt]: at most a day old,
+/// and no more than a minute ahead of this device's clock. ConsentIQ quietly
+/// drops any other time, so a consent would carry no notice evidence.
+bool isNoticeOpenFresh(DateTime? openedAt) {
+  if (openedAt == null) return false;
+  final age = pageConsentClock().difference(openedAt);
+  return age >= -_noticeClockSkew && age <= _noticeMaxAge;
+}
+
 /// `hi-IN` and `hi_IN` are `hi`.
 String baseLanguage(String code) =>
     code.split(RegExp('[-_]')).first.toLowerCase();
@@ -464,7 +485,8 @@ class PageConsent {
     ).replace(queryParameters: {'lang': language});
     final http.Response response;
     try {
-      response = await _client.get(uri, headers: _headers);
+      response =
+          await _client.get(uri, headers: _headers).timeout(pageRequestTimeout);
     } catch (e) {
       throw PageConsentException('network', 'No answer: ${describeError(e)}');
     }
@@ -490,7 +512,8 @@ class PageConsent {
   }
 
   /// Records the person's choice of each item. Every required item must be
-  /// granted. [noticeOpenedAt] is when they opened the privacy notice.
+  /// granted. [noticeOpenedAt] is when they opened the privacy notice; it
+  /// counts only when at most a day old and no more than a minute ahead.
   /// [phoneCountry] (ISO 3166 alpha-2, default [ConsentPage.defaultCountry])
   /// is sent with a phone typed without `+`; show it to the person.
   Future<RecordedPageConsent> submit(
@@ -501,7 +524,8 @@ class PageConsent {
     String? phoneCountry,
   }) async {
     _requireDrawable(page);
-    if (page.requireNoticeView && noticeOpenedAt == null) {
+    final noticeFresh = isNoticeOpenFresh(noticeOpenedAt);
+    if (page.requireNoticeView && !noticeFresh) {
       throw const PageConsentException(
         'notice_not_opened',
         'The privacy notice must be opened first',
@@ -522,7 +546,7 @@ class PageConsent {
       identifier: identifier,
       consents: chosen,
       refusal: false,
-      noticeOpenedAt: noticeOpenedAt,
+      noticeOpenedAt: noticeFresh ? noticeOpenedAt : null,
       phoneCountry: phoneCountry,
     );
   }
@@ -587,7 +611,7 @@ class PageConsent {
       if (noticeOpenedAt != null)
         'noticeOpenedMsAgo': math.max(
           0,
-          DateTime.now().difference(noticeOpenedAt).inMilliseconds,
+          pageConsentClock().difference(noticeOpenedAt).inMilliseconds,
         ),
       if (identityToken != null) 'identityToken': identityToken,
     };
@@ -595,12 +619,18 @@ class PageConsent {
         CaptchaController.forPage(captchaPageUrlForToken(apiUrl, page.token))
             .token;
     String? captchaToken;
-    if (page.requireCaptcha) captchaToken = await _solve(tokenSource);
+    // ConsentIQ asks no captcha of a verified identity token.
+    if (page.requireCaptcha && identityToken == null) {
+      captchaToken = await _solve(tokenSource);
+    }
     _logger.log(refusal ? 'Recording refusal' : 'Recording page consent');
     try {
       return await _post(body, captchaToken, refusal);
     } on _CaptchaRequired {
       if (captchaToken != null) throw _captchaFailed;
+    } on PageConsentException catch (e) {
+      // A page loaded before Require CAPTCHA was turned on is refused with 400.
+      if (captchaToken != null || e.code != 'captcha_failed') rethrow;
     }
     captchaToken = await _solve(tokenSource);
     try {
@@ -646,11 +676,13 @@ class PageConsent {
     final signed = await attestation?.headers(encoded) ?? const {};
     final http.Response response;
     try {
-      response = await _client.post(
-        Uri.parse('$apiUrl/api/public/collect'),
-        headers: {..._headers, ...signed},
-        body: encoded,
-      );
+      response = await _client
+          .post(
+            Uri.parse('$apiUrl/api/public/collect'),
+            headers: {..._headers, ...signed},
+            body: encoded,
+          )
+          .timeout(pageRequestTimeout);
     } catch (e) {
       throw PageConsentException('network', 'No answer: ${describeError(e)}');
     }

@@ -1,7 +1,9 @@
 package ai.iqworks.consentiq;
 
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 
 import androidx.annotation.NonNull;
 
@@ -12,12 +14,17 @@ import io.flutter.plugin.common.MethodChannel;
 import java.util.List;
 import java.util.Map;
 
-/** Writes the IABTCF_* keys to the app's default SharedPreferences, and runs Play Integrity. */
+/**
+ * Writes the IABTCF_* keys to the app's default SharedPreferences, runs Play Integrity, and says
+ * whether the device is in television mode.
+ */
 public final class ConsentIQPlugin implements FlutterPlugin, MethodChannel.MethodCallHandler {
   private static final String CHANNEL = "ai.iqworks.consentiq/iabtcf";
+  private static final String DEVICE_CHANNEL = "ai.iqworks.consentiq/device";
 
   private MethodChannel channel;
   private MethodChannel attestChannel;
+  private MethodChannel deviceChannel;
   private SharedPreferences preferences;
 
   @Override
@@ -30,6 +37,18 @@ public final class ConsentIQPlugin implements FlutterPlugin, MethodChannel.Metho
     channel.setMethodCallHandler(this);
     attestChannel = new MethodChannel(binding.getBinaryMessenger(), PlayIntegrityHandler.CHANNEL);
     attestChannel.setMethodCallHandler(new PlayIntegrityHandler(context));
+    deviceChannel = new MethodChannel(binding.getBinaryMessenger(), DEVICE_CHANNEL);
+    deviceChannel.setMethodCallHandler(
+        (call, result) -> {
+          if (!"isTelevision".equals(call.method)) {
+            result.notImplemented();
+            return;
+          }
+          UiModeManager uiMode = (UiModeManager) context.getSystemService(Context.UI_MODE_SERVICE);
+          result.success(
+              uiMode != null
+                  && uiMode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION);
+        });
   }
 
   @Override
@@ -38,6 +57,8 @@ public final class ConsentIQPlugin implements FlutterPlugin, MethodChannel.Metho
     channel = null;
     attestChannel.setMethodCallHandler(null);
     attestChannel = null;
+    deviceChannel.setMethodCallHandler(null);
+    deviceChannel = null;
     preferences = null;
   }
 

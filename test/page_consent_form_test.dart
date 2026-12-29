@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:consentiq/consentiq.dart';
 import 'package:consentiq/src/attestation.dart';
-import 'package:consentiq/src/page_consent.dart' show deviceLanguage;
+import 'package:consentiq/src/device.dart' show deviceChannel;
+import 'package:consentiq/src/page_consent.dart'
+    show deviceLanguage, pageConsentClock;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +17,7 @@ const Key rejectKey = ValueKey('consentiq-page-reject');
 const Key noticeKey = ValueKey('consentiq-page-notice');
 const Key identifierKey = ValueKey('consentiq-page-identifier');
 const Key linkKey = ValueKey('consentiq-page-link');
+const Key hostedLinkKey = ValueKey('consentiq-page-hosted-link');
 
 class Events {
   final List<RecordedPageConsent> recorded = [];
@@ -105,20 +108,28 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 
 void main() {
   late List<String> opened;
+  var television = false;
   final systemLanguage = deviceLanguage;
 
   setUp(() {
     deviceLanguage = () => 'en';
     mockPlayIntegrity();
     opened = mockUrlLauncher();
+    television = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel(deviceChannel), (_) async => television);
   });
 
   tearDown(() {
     deviceLanguage = systemLanguage;
+    pageConsentClock = DateTime.now;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
         const MethodChannel(attestChannel), null);
+    messenger.setMockMethodCallHandler(
+        const MethodChannel(deviceChannel), null);
     messenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/url_launcher'), null);
   });
@@ -215,6 +226,94 @@ void main() {
     final msAgo = server.collects.single.json['noticeOpenedMsAgo'];
     expect(msAgo, isA<int>());
     expect(msAgo as int, greaterThanOrEqualTo(0));
+  });
+
+  testWidgets('a notice opened over a day ago must be opened again',
+      (tester) async {
+    final server = PageServer(
+      page: consentPointJson(
+        (json) => presentationOf(json)['requireNoticeView'] = true,
+      ),
+    );
+    final start = DateTime.utc(2026, 1, 1, 9);
+    var now = start;
+    pageConsentClock = () => now;
+    await pumpForm(tester, server, identifier: 'person@example.com');
+
+    await tapVisible(tester, find.byKey(noticeKey));
+    await grantRequired(tester);
+    now = start.add(const Duration(hours: 25));
+    await tapVisible(tester, find.byKey(acceptKey));
+
+    expect(server.collects, isEmpty);
+    expect(acceptButton(tester).onPressed, isNull);
+    expect(find.text('Open the privacy notice to continue.'), findsOneWidget);
+
+    // Each opening takes a fresh time, so a reopened notice counts again.
+    await tapVisible(tester, find.byKey(noticeKey));
+    now = now.add(const Duration(hours: 2));
+    await tapVisible(tester, find.byKey(acceptKey));
+    expect(
+      server.collects.single.json['noticeOpenedMsAgo'],
+      const Duration(hours: 2).inMilliseconds,
+    );
+  });
+
+  testWidgets('on a TV the notice is shown, never opened or counted',
+      (tester) async {
+    television = true;
+    final server = PageServer(
+      page: consentPointJson(
+        (json) => presentationOf(json)['requireNoticeView'] = true,
+      ),
+    );
+    final events =
+        await pumpForm(tester, server, identifier: 'person@example.com');
+
+    expect(find.byKey(noticeKey), findsNothing);
+    expect(find.byKey(const ValueKey('consentiq-page-notice-label')),
+        findsOneWidget);
+    expect(tester.widget<SelectableText>(find.byKey(linkKey)).data,
+        '$testApiUrl$testNoticePath&lang=en');
+    expect(tester.widget<SelectableText>(find.byKey(hostedLinkKey)).data,
+        '$testApiUrl/portal/consent/$testPageToken?lang=en');
+    expect(acceptButton(tester).onPressed, isNull);
+    expect(opened, isEmpty);
+    expect(events.errors, isEmpty);
+  });
+
+  testWidgets('on a TV a page that does not require the notice records',
+      (tester) async {
+    television = true;
+    final server = PageServer();
+    await pumpForm(tester, server, identifier: 'person@example.com');
+
+    expect(find.byKey(linkKey), findsOneWidget);
+    expect(find.byKey(hostedLinkKey), findsNothing);
+    await grantRequired(tester);
+    await tapVisible(tester, find.byKey(acceptKey));
+    final body = server.collects.single.json;
+    expect(body.containsKey('noticeOpenedMsAgo'), isFalse);
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('on a TV the hosted page is shown as a link, never opened',
+      (tester) async {
+    television = true;
+    final server = PageServer(
+      page: consentPointJson((json) => json['consentVariant'] = 'child'),
+    );
+    final events = await pumpForm(tester, server, hostedHandler: false);
+
+    expect(opened, isEmpty);
+    expect(events.errors, isEmpty);
+    expect(find.byKey(const ValueKey('consentiq-page-hosted')), findsNothing);
+    expect(tester.widget<SelectableText>(find.byKey(linkKey)).data,
+        '$testApiUrl/portal/consent/$testPageToken?lang=en');
+
+    await tester.pumpWidget(const SizedBox());
+    final handled = await pumpForm(tester, server);
+    expect(handled.hosted, hasLength(1));
   });
 
   for (final fails in [false, true]) {

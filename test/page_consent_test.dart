@@ -1,8 +1,15 @@
+import 'dart:async';
+
 import 'package:consentiq/consentiq.dart';
 import 'package:consentiq/src/attestation.dart';
 import 'package:consentiq/src/captcha.dart';
 import 'package:consentiq/src/page_consent.dart'
-    show baseLanguage, deviceLanguage, pageConsentError;
+    show
+        baseLanguage,
+        deviceLanguage,
+        pageConsentClock,
+        pageConsentError,
+        pageRequestTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -57,6 +64,8 @@ void main() {
 
   tearDown(() {
     deviceLanguage = systemLanguage;
+    pageConsentClock = DateTime.now;
+    pageRequestTimeout = const Duration(seconds: 25);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel(attestChannel), null);
   });
@@ -461,6 +470,60 @@ void main() {
       expect(server.collects, hasLength(2));
       expect(server.collects.first.json['noticeOpenedMsAgo'], isA<int>());
     });
+
+    test('a notice open time counts only within the window ConsentIQ keeps',
+        () async {
+      final now = DateTime.utc(2026, 1, 2, 12);
+      pageConsentClock = () => now;
+      final server = PageServer(
+        page: consentPointJson(
+          (json) => presentationOf(json)['requireNoticeView'] = true,
+        ),
+      );
+      final consent = pageConsent(server);
+      final page = await consent.load();
+      Future<RecordedPageConsent> openedAgo(Duration ago) => consent.submit(
+            page,
+            identifier: 'a@b.co',
+            consents: {requiredItemId: true},
+            noticeOpenedAt: now.subtract(ago),
+          );
+
+      for (final ago in [
+        const Duration(hours: 24, seconds: 1),
+        const Duration(seconds: -61),
+      ]) {
+        await expectLater(
+          openedAgo(ago),
+          throwsA(pageError('notice_not_opened')),
+          reason: '$ago',
+        );
+      }
+      expect(server.collects, isEmpty);
+
+      await openedAgo(const Duration(hours: 24));
+      await openedAgo(const Duration(seconds: -30));
+      expect(
+        server.collects.map((c) => c.json['noticeOpenedMsAgo']),
+        [const Duration(hours: 24).inMilliseconds, 0],
+      );
+    });
+
+    test('a stale open time is left out where the notice is not required',
+        () async {
+      final server = PageServer();
+      final consent = pageConsent(server);
+      await consent.submit(
+        await consent.load(),
+        identifier: 'a@b.co',
+        consents: {requiredItemId: true},
+        noticeOpenedAt: DateTime.now().subtract(const Duration(days: 2)),
+      );
+      expect(
+        server.collects.single.json.containsKey('noticeOpenedMsAgo'),
+        isFalse,
+      );
+    });
   });
 
   group('PageConsent.refuse', () {
@@ -542,6 +605,68 @@ void main() {
 
       expect(captcha.calls, 1);
       expect(server.collects.single.json['captchaToken'], 'first');
+    });
+
+    test('requireCaptcha with an identity token posts first, unsolved',
+        () async {
+      final server = PageServer(
+        page: consentPointJson((json) => json['requireCaptcha'] = true),
+      );
+      final captcha = FakeCaptcha();
+      final consent =
+          pageConsent(server, captcha: captcha, identityToken: 'signed');
+
+      await consent.submit(await consent.load(),
+          identifier: 'a@b.co', consents: {requiredItemId: true});
+
+      expect(captcha.calls, 0);
+      final body = server.collects.single.json;
+      expect(body.containsKey('captchaToken'), isFalse);
+      expect(body['identityToken'], 'signed');
+    });
+
+    test('a 400 CAPTCHA_FAILED on an unsolved post is solved once', () async {
+      final server = PageServer(collect: [
+        () => problem(400, 'CAPTCHA_FAILED'),
+        () => jsonResponse(recordedBody, 200),
+      ]);
+      final captcha = FakeCaptcha('late');
+      final consent = pageConsent(server, captcha: captcha);
+
+      await consent.submit(await consent.load(),
+          identifier: 'a@b.co', consents: {requiredItemId: true});
+
+      expect(captcha.calls, 1);
+      final [first, retry] = server.collects;
+      expect(first.json.containsKey('captchaToken'), isFalse);
+      expect(retry.json['captchaToken'], 'late');
+      expect(retry.json['nonce'], first.json['nonce']);
+
+      final again = PageServer(collect: [() => problem(400, 'CAPTCHA_FAILED')]);
+      final other = pageConsent(again, captcha: FakeCaptcha());
+      await expectLater(
+        other.submit(await other.load(),
+            identifier: 'a@b.co', consents: {requiredItemId: true}),
+        throwsA(pageError('captcha_failed')),
+      );
+      expect(again.collects, hasLength(2));
+    });
+
+    test('requireCaptcha: a 400 on the solved post is not retried', () async {
+      final server = PageServer(
+        page: consentPointJson((json) => json['requireCaptcha'] = true),
+        collect: [() => problem(400, 'CAPTCHA_FAILED')],
+      );
+      final captcha = FakeCaptcha();
+      final consent = pageConsent(server, captcha: captcha);
+
+      await expectLater(
+        consent.submit(await consent.load(),
+            identifier: 'a@b.co', consents: {requiredItemId: true}),
+        throwsA(pageError('captcha_failed')),
+      );
+      expect(server.collects, hasLength(1));
+      expect(captcha.calls, 1);
     });
 
     test('requireCaptcha: a 428 on the solved post is captcha_failed',
@@ -638,7 +763,9 @@ void main() {
           throwsA(pageError(code)),
           reason: code,
         );
-        expect(server.collects, hasLength(1), reason: code);
+        // An unsolved CAPTCHA_FAILED is retried once with a solved captcha.
+        expect(server.collects, hasLength(code == 'captcha_failed' ? 2 : 1),
+            reason: code);
       }
     });
 
@@ -652,6 +779,26 @@ void main() {
       expect(error.message, 'Embedded delivery is off');
       expect(error.statusCode, 403);
       expect(pageConsentError(403, {'error': 'mode'}).code, 'refused');
+    });
+
+    test('a request that stalls is network', () async {
+      pageRequestTimeout = const Duration(milliseconds: 20);
+      final stalled = PageServer(
+        beforeCollect: () => Completer<void>().future,
+      );
+      final consent = pageConsent(stalled);
+      await expectLater(
+        consent.submit(await consent.load(),
+            identifier: 'a@b.co', consents: {requiredItemId: true}),
+        throwsA(pageError('network')),
+      );
+
+      final never = PageConsent(
+        token: testPageToken,
+        apiUrl: testApiUrl,
+        client: MockClient((_) => Completer<http.Response>().future),
+      );
+      await expectLater(never.load(), throwsA(pageError('network')));
     });
 
     test('no answer is network', () async {

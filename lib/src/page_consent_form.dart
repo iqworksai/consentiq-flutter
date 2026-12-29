@@ -8,6 +8,7 @@ import 'captcha.dart';
 import 'config.dart';
 import 'consent_sheet.dart' show defaultPrimaryColor;
 import 'countries.dart';
+import 'device.dart';
 import 'log.dart';
 import 'page_consent.dart';
 import 'web_view.dart';
@@ -88,6 +89,8 @@ class _PageConsentFormState extends State<PageConsentForm> {
   String? _country;
   int _loads = 0;
   int _person = 0;
+  late final Future<bool> _televisionCheck = isTelevision();
+  bool _television = false;
 
   @override
   void initState() {
@@ -168,7 +171,9 @@ class _PageConsentFormState extends State<PageConsentForm> {
     inBuild ? reset() : setState(reset);
     try {
       final page = await _pageConsent.load(language: language);
+      final television = await _televisionCheck;
       if (!mounted || attempt != _loads) return;
+      _television = television;
       if (_recorded != null) {
         setState(() => _loading = false);
         return;
@@ -203,6 +208,7 @@ class _PageConsentFormState extends State<PageConsentForm> {
       handler(page);
       return;
     }
+    if (_television) return;
     final url = page.hostedPageUrl;
     if (await _launch(url, 'the hosted consent page')) {
       if (mounted && _unopenedLink == url) setState(() => _unopenedLink = null);
@@ -211,15 +217,18 @@ class _PageConsentFormState extends State<PageConsentForm> {
     }
   }
 
-  // The notice counts as opened only once the system has opened it.
+  // The notice counts as opened only once the system has opened it. Android
+  // TV's browser stub accepts every web link and opens nothing, so a TV never
+  // opens one.
   Future<void> _openNotice(Uri uri) async {
+    if (_television) return;
     if (!await _launch(uri, 'the privacy notice')) {
       _cannotOpen(uri, 'the privacy notice');
       return;
     }
     if (!mounted) return;
     setState(() {
-      _noticeOpenedAt ??= DateTime.now();
+      _noticeOpenedAt = pageConsentClock();
       _unopenedLink = null;
     });
   }
@@ -256,6 +265,13 @@ class _PageConsentFormState extends State<PageConsentForm> {
       _error = null;
       _fieldError = null;
     });
+    // Too old for ConsentIQ to keep: Accept waits for the notice to open again.
+    if (!refusal &&
+        _noticeOpenedAt != null &&
+        !isNoticeOpenFresh(_noticeOpenedAt)) {
+      setState(() => _noticeOpenedAt = null);
+      if (page.requireNoticeView) return;
+    }
     if (!refusal &&
         page.items.any((i) => i.isRequired && !(_choices[i.id] ?? false))) {
       setState(() => _error = labels.errTickRequired);
@@ -452,6 +468,14 @@ class _PageConsentFormState extends State<PageConsentForm> {
     }
 
     if (page.requiresHostedPage) {
+      if (_television && widget.onHostedPage == null) {
+        return [
+          if (page.intro.isNotEmpty) Text(page.intro, style: secondary),
+          const SizedBox(height: 16),
+          Text(labels.openToContinue),
+          _LinkText(page.hostedPageUrl),
+        ];
+      }
       return [
         if (page.intro.isNotEmpty) Text(page.intro, style: secondary),
         const SizedBox(height: 16),
@@ -468,6 +492,7 @@ class _PageConsentFormState extends State<PageConsentForm> {
     final fieldMode = _fieldMode(page);
     final notice = page.noticeUrl;
     final noticeBlocks = page.requireNoticeView && _noticeOpenedAt == null;
+    final noticeShown = _television || _unopenedLink == notice;
     final busy = _submitting || _loading;
     return [
       if (page.intro.isNotEmpty) ...[
@@ -494,24 +519,42 @@ class _PageConsentFormState extends State<PageConsentForm> {
         const SizedBox(height: 4),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: InkWell(
-            key: const ValueKey('consentiq-page-notice'),
-            onTap: () => _openNotice(notice),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Text(
-                labels.viewNotice,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w500,
-                  decoration: TextDecoration.underline,
-                  decorationColor: scheme.primary,
+          child: _television
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    labels.viewNotice,
+                    key: const ValueKey('consentiq-page-notice-label'),
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                )
+              : InkWell(
+                  key: const ValueKey('consentiq-page-notice'),
+                  onTap: () => _openNotice(notice),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Text(
+                      labels.viewNotice,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w500,
+                        decoration: TextDecoration.underline,
+                        decorationColor: scheme.primary,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
         ),
-        if (_unopenedLink == notice) _LinkText(notice),
+        if (noticeShown) ...[
+          _LinkText(notice),
+          // Without the notice opened here the form cannot record, so the
+          // person can finish on the hosted page on another device.
+          if (page.requireNoticeView)
+            _LinkText(
+              page.hostedPageUrl,
+              textKey: const ValueKey('consentiq-page-hosted-link'),
+            ),
+        ],
       ],
       if (fieldMode != IdentifierFieldMode.hidden) ...[
         const SizedBox(height: 16),
@@ -708,9 +751,13 @@ class _CountryPicker extends StatelessWidget {
 /// A link the system could not open, for the person to copy or type
 /// elsewhere.
 class _LinkText extends StatelessWidget {
-  const _LinkText(this.uri);
+  const _LinkText(
+    this.uri, {
+    this.textKey = const ValueKey('consentiq-page-link'),
+  });
 
   final Uri uri;
+  final Key textKey;
 
   @override
   Widget build(BuildContext context) {
@@ -726,7 +773,7 @@ class _LinkText extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: SelectableText(
             uri.toString(),
-            key: const ValueKey('consentiq-page-link'),
+            key: textKey,
             textDirection: TextDirection.ltr,
             style: theme.textTheme.bodySmall,
           ),
