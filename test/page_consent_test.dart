@@ -145,6 +145,7 @@ void main() {
     group('without a language', () {
       Future<(ConsentPage, List<String?>)> load(
         String device, {
+        String? named,
         String defaultLanguage = 'en',
         bool? useBrowserLanguage,
       }) async {
@@ -158,7 +159,7 @@ void main() {
             }
           }),
         );
-        final page = await pageConsent(server).load();
+        final page = await pageConsent(server).load(language: named);
         return (
           page,
           server.requests
@@ -189,12 +190,25 @@ void main() {
         expect(page.language, 'en');
       });
 
-      test('a named language is asked for alone', () async {
-        deviceLanguage = () => 'hi';
-        final server = PageServer(echoLanguage: true);
-        final page = await pageConsent(server).load(language: 'bn');
-        expect(server.requests, hasLength(1));
+      test('a named language is asked for by its base code', () async {
+        final (page, asked) = await load('fr', named: 'hi-IN');
+        expect(asked, ['hi']);
+        expect(page.language, 'hi');
+      });
+
+      test('a named language the page does not offer ends in the default',
+          () async {
+        final (page, asked) =
+            await load('hi', named: 'fr-CA', defaultLanguage: 'bn');
+        expect(asked, ['fr', 'bn']);
         expect(page.language, 'bn');
+      });
+
+      test('a named language stands when browser language is off', () async {
+        final (page, asked) =
+            await load('fr', named: 'hi', useBrowserLanguage: false);
+        expect(asked, ['hi']);
+        expect(page.language, 'hi');
       });
 
       test('baseLanguage', () {

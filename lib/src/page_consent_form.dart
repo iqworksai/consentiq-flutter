@@ -39,7 +39,9 @@ class PageConsentForm extends StatefulWidget {
   final String token;
   final String apiUrl;
 
-  /// The language to open in; the page's default when null or not offered.
+  /// The language to open in (`hi-IN` opens `hi`). When null, the device's
+  /// language unless the page turned the visitor's language off; the page's
+  /// default when the page does not offer it.
   final String? language;
 
   /// The person's email or phone, when the app already knows it.
@@ -52,7 +54,8 @@ class PageConsentForm extends StatefulWidget {
   final String? propertyKey;
   final ValueChanged<RecordedPageConsent>? onRecorded;
 
-  /// Every failure to load or record, after the form has shown it.
+  /// Every failure to load or record, and `browser_unavailable` when a link
+  /// could not open, after the form has shown it.
   final ValueChanged<PageConsentException>? onError;
 
   /// Called in place of opening [ConsentPage.hostedPageUrl] in the system
@@ -78,6 +81,7 @@ class _PageConsentFormState extends State<PageConsentForm> {
   String? _error;
   bool _submitting = false;
   bool _hostedOpened = false;
+  Uri? _unopenedLink;
   RecordedPageConsent? _recorded;
   int _loads = 0;
 
@@ -166,22 +170,45 @@ class _PageConsentFormState extends State<PageConsentForm> {
       handler(page);
       return;
     }
-    await _launch(page.hostedPageUrl, 'the hosted consent page');
-  }
-
-  Future<void> _openNotice(Uri uri) async {
-    if (_noticeOpenedAt == null) {
-      setState(() => _noticeOpenedAt = DateTime.now());
+    final url = page.hostedPageUrl;
+    if (await _launch(url, 'the hosted consent page')) {
+      if (mounted && _unopenedLink == url) setState(() => _unopenedLink = null);
+    } else {
+      _cannotOpen(url, 'the hosted consent page');
     }
-    await _launch(uri, 'the privacy notice');
   }
 
-  Future<void> _launch(Uri uri, String what) async {
+  // The notice counts as opened only once the system has opened it.
+  Future<void> _openNotice(Uri uri) async {
+    if (!await _launch(uri, 'the privacy notice')) {
+      _cannotOpen(uri, 'the privacy notice');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _noticeOpenedAt ??= DateTime.now();
+      _unopenedLink = null;
+    });
+  }
+
+  Future<bool> _launch(Uri uri, String what) async {
     try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        return true;
+      }
+      debugPrint('$logPrefix Could not open $what');
     } catch (e) {
       debugPrint('$logPrefix Could not open $what: ${describeError(e)}');
     }
+    return false;
+  }
+
+  void _cannotOpen(Uri uri, String what) {
+    if (!mounted) return;
+    setState(() => _unopenedLink = uri);
+    widget.onError?.call(
+      PageConsentException('browser_unavailable', 'Could not open $what'),
+    );
   }
 
   Future<void> _submit(ConsentPage page, {required bool refusal}) async {
@@ -384,6 +411,7 @@ class _PageConsentFormState extends State<PageConsentForm> {
           onPressed: () => _openHosted(page),
           child: Text(labels.openToContinue),
         ),
+        if (_unopenedLink == page.hostedPageUrl) _LinkText(page.hostedPageUrl),
       ];
     }
 
@@ -433,6 +461,7 @@ class _PageConsentFormState extends State<PageConsentForm> {
             ),
           ),
         ),
+        if (_unopenedLink == notice) _LinkText(notice),
       ],
       const SizedBox(height: 16),
       TextField(
@@ -558,6 +587,37 @@ class _Tag extends StatelessWidget {
                 color: scheme.primary,
                 fontWeight: FontWeight.w600,
               ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A link the system could not open, for the person to copy or type
+/// elsewhere.
+class _LinkText extends StatelessWidget {
+  const _LinkText(this.uri);
+
+  final Uri uri;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: theme.colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: SelectableText(
+            uri.toString(),
+            key: const ValueKey('consentiq-page-link'),
+            textDirection: TextDirection.ltr,
+            style: theme.textTheme.bodySmall,
+          ),
         ),
       ),
     );

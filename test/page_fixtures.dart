@@ -113,15 +113,17 @@ List<String> mockPlayIntegrity() {
   return bodies;
 }
 
-/// Records every URL url_launcher is asked to open.
-List<String> mockUrlLauncher() {
+/// Records every URL url_launcher is asked to open. With [opens] false the
+/// system reports it could not; with [fails] it throws, as with no browser.
+List<String> mockUrlLauncher({bool opens = true, bool fails = false}) {
   final opened = <String>[];
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/url_launcher'), (call) async {
     final args = call.arguments;
     if (args is Map && args['url'] is String) opened.add(args['url'] as String);
-    return true;
+    if (fails) throw PlatformException(code: 'ACTIVITY_NOT_FOUND');
+    return opens;
   });
   return opened;
 }

@@ -12,6 +12,7 @@ const Key acceptKey = ValueKey('consentiq-page-accept');
 const Key rejectKey = ValueKey('consentiq-page-reject');
 const Key noticeKey = ValueKey('consentiq-page-notice');
 const Key identifierKey = ValueKey('consentiq-page-identifier');
+const Key linkKey = ValueKey('consentiq-page-link');
 
 class Events {
   final List<RecordedPageConsent> recorded = [];
@@ -157,6 +158,39 @@ void main() {
     expect(msAgo as int, greaterThanOrEqualTo(0));
   });
 
+  for (final fails in [false, true]) {
+    testWidgets(
+        'a notice that cannot open stays unopened and shows its link '
+        '(${fails ? 'throws' : 'refused'})', (tester) async {
+      opened = mockUrlLauncher(opens: false, fails: fails);
+      final server = PageServer(
+        page: consentPointJson(
+          (json) => presentationOf(json)['requireNoticeView'] = true,
+        ),
+      );
+      final events =
+          await pumpForm(tester, server, identifier: 'person@example.com');
+
+      await tapVisible(tester, find.byKey(noticeKey));
+
+      final url = '$testApiUrl$testNoticePath&lang=en';
+      expect(opened, [url]);
+      expect(acceptButton(tester).onPressed, isNull);
+      expect(find.text('Open the privacy notice to continue.'), findsOneWidget);
+      expect(
+        tester.widget<SelectableText>(find.byKey(linkKey)).data,
+        url,
+      );
+      expect(events.errors.single.code, 'browser_unavailable');
+      expect(server.collects, isEmpty);
+
+      opened = mockUrlLauncher();
+      await tapVisible(tester, find.byKey(noticeKey));
+      expect(acceptButton(tester).onPressed, isNotNull);
+      expect(find.byKey(linkKey), findsNothing);
+    });
+  }
+
   testWidgets('an invalid email is shown on the field and not sent',
       (tester) async {
     final server = PageServer();
@@ -256,6 +290,20 @@ void main() {
     await pumpForm(tester, server, hostedHandler: false);
 
     expect(opened, ['$testApiUrl/portal/consent/$testPageToken?lang=en']);
+    expect(find.byKey(linkKey), findsNothing);
+  });
+
+  testWidgets('a hosted page that cannot open shows its link', (tester) async {
+    opened = mockUrlLauncher(opens: false);
+    final server = PageServer(
+      page: consentPointJson((json) => json['consentVariant'] = 'child'),
+    );
+    final events = await pumpForm(tester, server, hostedHandler: false);
+
+    final url = '$testApiUrl/portal/consent/$testPageToken?lang=en';
+    expect(opened, [url]);
+    expect(tester.widget<SelectableText>(find.byKey(linkKey)).data, url);
+    expect(events.errors.single.code, 'browser_unavailable');
   });
 
   testWidgets('an RTL language lays the form out right to left',

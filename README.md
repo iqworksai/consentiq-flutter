@@ -178,7 +178,7 @@ Scaffold(
 )
 ```
 
-`PageConsentForm` loads the page and draws its logo and company name, intro, each item with a switch (required items are on and locked, tagged with the page's own label), the consent statement, the privacy notice link, the email or phone field and Accept. Reject appears only when your organization records refusals. Every label comes from the page, in its language, and right-to-left languages are laid out right to left. When the page requires the notice to be opened, Accept stays off until the person opens it. Errors show the page's own messages, and a recorded consent shows its thank-you text. It also takes `language`, `identityToken`, `propertyKey` and `onHostedPage`.
+`PageConsentForm` loads the page and draws its logo and company name, intro, each item with a switch (required items are on and locked, tagged with the page's own label), the consent statement, the privacy notice link, the email or phone field and Accept. Reject appears only when your organization records refusals. Every label comes from the page, in its language, and right-to-left languages are laid out right to left. When the page requires the notice to be opened, Accept stays off until the system has opened the link. If it cannot open it (no browser), the notice stays unopened, the link is shown as text the person can copy, and `onError` receives `browser_unavailable`; a hosted page that cannot open is shown the same way. Errors show the page's own messages, and a recorded consent shows its thank-you text. It also takes `language`, `identityToken`, `propertyKey` and `onHostedPage`.
 
 ### Headless
 
@@ -200,7 +200,7 @@ final recorded = await pageConsent.submit(
 );
 ```
 
-Without a `language`, `load()` opens the page in the device's language when the page offers it (and has not turned the visitor's language off), otherwise in the page's default language, which can take a second request.
+`load()` always asks for a base language code (`hi-IN` asks for `hi`): the `language` you name, or else the device's language unless the page turned the visitor's language off. When the page does not offer that language, it loads once more in the page's default language.
 
 `refuse(page, identifier: ...)` records a refusal, only where `page.recordRefusals` is true. ConsentIQ does not enforce "must open the notice" for an app, so the SDK does: when `page.requireNoticeView` is true, `submit` without `noticeOpenedAt` fails with `notice_not_opened`. Keep your submit button off until the person has opened `page.noticeUrl`, and pass that time as `noticeOpenedAt`. A refusal needs no notice.
 
@@ -220,6 +220,7 @@ A failure throws `PageConsentException`. Decide on its `code`; its `message` is 
 | `rate_limited` | Too many submissions; try again later. |
 | `notice_not_opened` | The page requires the notice to be opened, and no `noticeOpenedAt` was given. Not sent. |
 | `hosted_page_required` | The page must be completed on the hosted page. Not sent. |
+| `browser_unavailable` | `PageConsentForm` only: the notice or hosted page link could not open. The form shows the link as text. |
 | `refused` | Any other refusal. |
 | `server` | A server error or an unreadable answer. |
 | `network` | No answer. |

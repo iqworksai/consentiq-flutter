@@ -329,7 +329,8 @@ class PageConsentException implements Exception {
   /// `captcha_failed`, `delivery_disabled`, `refusals_not_recorded`,
   /// `identity_not_verified`, `rate_limited`, `refused`, `server`, `network`,
   /// or, refused before sending, `notice_not_opened` or
-  /// `hosted_page_required`.
+  /// `hosted_page_required`. [PageConsentForm] also reports
+  /// `browser_unavailable` when it could not open the notice or hosted page.
   final String code;
   final String message;
   final int? statusCode;
@@ -425,22 +426,21 @@ class PageConsent {
     'Accept': 'application/json',
   };
 
-  /// Loads the page in [language]. Without one, in the device's language
-  /// when the page offers it and lets the visitor's language decide, else in
-  /// the page's default.
+  /// Loads the page in [language] (`hi-IN` asks for `hi`), or without one in
+  /// the device's language unless the page turned the visitor's language off.
+  /// A language the page does not offer falls back to its default.
   Future<ConsentPage> load({String? language}) async {
-    if (language != null && language.isNotEmpty) {
-      return (await _fetch(language)).page;
+    final named = language != null && language.trim().isNotEmpty;
+    final asked = baseLanguage(named ? language.trim() : deviceLanguage());
+    final first = await _fetch(asked);
+    // The server answers in English for a language the page does not offer,
+    // not in the page's default.
+    if (first.page.language == asked && (named || first.useBrowserLanguage)) {
+      return first.page;
     }
-    final device = baseLanguage(deviceLanguage());
-    final first = await _fetch(device);
-    final offered = first.page.languages.any((l) => l.code == device);
-    final wanted =
-        offered && first.useBrowserLanguage ? device : first.defaultLanguage;
-    // Without ?lang the server answers in English, so a page whose language
-    // is not the one asked for is fetched again.
-    if (wanted == null || wanted == first.page.language) return first.page;
-    return (await _fetch(wanted)).page;
+    final fallback = first.defaultLanguage;
+    if (fallback == null || fallback == first.page.language) return first.page;
+    return (await _fetch(fallback)).page;
   }
 
   Future<({ConsentPage page, String? defaultLanguage, bool useBrowserLanguage})>
