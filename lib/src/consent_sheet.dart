@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'consent_iq.dart';
+import 'consent_tag.dart';
 import 'log.dart';
 import 'models.dart';
 import 'provider.dart';
@@ -511,6 +512,9 @@ class _ConsentSheetBodyState extends State<_ConsentSheetBody> {
                             category: category,
                             translation:
                                 translations?.categories[category.code],
+                            tag: category.isRequired
+                                ? translations?.essentialLabel
+                                : translations?.nonEssentialLabel,
                             value: category.isRequired
                                 ? true
                                 : (_pending[category.code] ??
@@ -546,12 +550,14 @@ class _CategoryRow extends StatelessWidget {
   const _CategoryRow({
     required this.category,
     required this.translation,
+    required this.tag,
     required this.value,
     required this.onChanged,
   });
 
   final CategoryInfo category;
   final CategoryTranslation? translation;
+  final String? tag;
   final bool value;
   final ValueChanged<bool>? onChanged;
 
@@ -563,9 +569,18 @@ class _CategoryRow extends StatelessWidget {
     final description = translation?.description.isNotEmpty == true
         ? translation!.description
         : category.description;
+    final tag = this.tag;
     return SwitchListTile(
       contentPadding: EdgeInsets.zero,
-      title: Text(title),
+      title: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(title),
+          if (tag != null && tag.trim().isNotEmpty) ConsentTag(tag),
+        ],
+      ),
       subtitle:
           description == null || description.isEmpty ? null : Text(description),
       value: value,

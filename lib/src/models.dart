@@ -237,7 +237,12 @@ class CategoryTranslation {
 }
 
 class TranslationSet {
-  const TranslationSet({this.bannerDescription, this.categories = const {}});
+  const TranslationSet({
+    this.bannerDescription,
+    this.categories = const {},
+    this.essentialLabel,
+    this.nonEssentialLabel,
+  });
 
   factory TranslationSet.fromJson(Map<String, dynamic> json) => TranslationSet(
         bannerDescription: asStringOrNull(json['bannerDescription']),
@@ -245,10 +250,20 @@ class TranslationSet {
           (code, value) =>
               MapEntry(code, CategoryTranslation.fromJson(asMap(value))),
         ),
+        essentialLabel: asStringOrNull(json['essentialLabel']),
+        nonEssentialLabel: asStringOrNull(json['nonEssentialLabel']),
       );
 
   final String? bannerDescription;
   final Map<String, CategoryTranslation> categories;
+
+  /// The tag on a required category. Blank shows none; null from an older
+  /// server.
+  final String? essentialLabel;
+
+  /// The tag on every other category. Blank shows none; null from an older
+  /// server.
+  final String? nonEssentialLabel;
 }
 
 /// System-owned sheet chrome for one language. Served by the API for every

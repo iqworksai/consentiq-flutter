@@ -125,7 +125,7 @@ Every write updates local state and the local cache first, then posts to Consent
 - `ConsentGate(category:, child:, placeholder:)`: renders `child` only while `hasConsent(category)` is true, otherwise `placeholder`.
 - `PageConsentForm(token:)`: a consent page's form for a named person. See [Page consent](#page-consent).
 
-The sheet renders the property's title, description and button labels in the active language, links to the cookie notice, and lists each category with a switch. Languages such as Arabic lay out right-to-left.
+The sheet renders the property's title, description and button labels in the active language, links to the cookie notice, and lists each category with a switch. Each category carries the organization's Essential or Non-essential label, the same ones its consent pages show; a cleared label shows no tag. Languages such as Arabic lay out right-to-left.
 
 ### Marketing form consent
 

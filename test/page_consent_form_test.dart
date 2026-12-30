@@ -5,6 +5,7 @@ import 'package:consentiq/src/attestation.dart';
 import 'package:consentiq/src/device.dart' show deviceChannel;
 import 'package:consentiq/src/page_consent.dart'
     show deviceLanguage, pageConsentClock;
+import 'package:consentiq/src/consent_tag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -142,7 +143,8 @@ void main() {
     expect(find.textContaining('acting as Data Fiduciary'), findsOneWidget);
     expect(find.text('Student onboarding'), findsOneWidget);
     expect(find.text('Marketing communications'), findsOneWidget);
-    expect(find.text('Required'), findsOneWidget);
+    expect(find.text('*'), findsOneWidget);
+    expect(find.text('Required'), findsNothing);
     expect(find.text('View privacy notice'), findsOneWidget);
     expect(find.text('Email'), findsOneWidget);
     expect(find.text('Accept'), findsOneWidget);
@@ -163,6 +165,64 @@ void main() {
     await tester.tap(find.text('Marketing communications'));
     await tester.pump();
     expect(switchOf(tester, optionalItemId).value, isTrue);
+  });
+
+  group('item tags', () {
+    Future<List<String>> tagsShown(
+      WidgetTester tester,
+      void Function(Map<String, dynamic> ui) edit,
+    ) async {
+      await pumpForm(
+        tester,
+        PageServer(
+          page: consentPointJson(
+            (json) => edit((json['content'] as Map<String, dynamic>)['ui']
+                as Map<String, dynamic>),
+          ),
+        ),
+      );
+      expect(find.text('Student onboarding'), findsOneWidget);
+      return tester
+          .widgetList<ConsentTag>(find.byType(ConsentTag))
+          .map((tag) => tag.text)
+          .toList();
+    }
+
+    testWidgets('are the page\'s own labels', (tester) async {
+      expect(
+        await tagsShown(
+          tester,
+          (ui) => ui
+            ..['required'] = 'Mandatory'
+            ..['optional'] = 'Your choice',
+        ),
+        ['Mandatory', 'Your choice'],
+      );
+    });
+
+    testWidgets('a cleared label shows none', (tester) async {
+      expect(
+        await tagsShown(
+          tester,
+          (ui) => ui
+            ..['required'] = ''
+            ..['optional'] = '',
+        ),
+        isEmpty,
+      );
+    });
+
+    testWidgets('an older server keeps the Required tag', (tester) async {
+      expect(
+        await tagsShown(
+          tester,
+          (ui) => ui
+            ..remove('required')
+            ..remove('optional'),
+        ),
+        ['Required'],
+      );
+    });
   });
 
   testWidgets('Accept with a required item off says so and sends nothing',
