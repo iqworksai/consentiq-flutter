@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'captcha.dart';
 import 'config.dart';
 import 'consent_sheet.dart' show defaultPrimaryColor;
+import 'consent_tag.dart';
 import 'countries.dart';
 import 'device.dart';
 import 'log.dart';
@@ -645,6 +646,9 @@ class _ItemRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final description = item.description;
+    final tag = item.isRequired
+        ? labels['required'] ?? labels.tagRequired
+        : labels['optional'];
     return SwitchListTile(
       contentPadding: EdgeInsets.zero,
       value: value,
@@ -655,7 +659,7 @@ class _ItemRow extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(item.label),
-          if (item.isRequired) _Tag(labels.tagRequired),
+          if (tag != null && tag.trim().isNotEmpty) ConsentTag(tag),
         ],
       ),
       subtitle: description == null && item.dataItems.isEmpty
@@ -674,33 +678,6 @@ class _ItemRow extends StatelessWidget {
                   ),
               ],
             ),
-    );
-  }
-}
-
-class _Tag extends StatelessWidget {
-  const _Tag(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: scheme.primary),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        child: Text(
-          text,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: scheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
-        ),
-      ),
     );
   }
 }

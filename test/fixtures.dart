@@ -16,6 +16,8 @@ Map<String, dynamic> configJson({
   String? bannerBgColor,
   String? bannerTextColor,
   String? bannerDescription = 'We use cookies to improve your experience.',
+  Map<String, String> tags = const {},
+  Map<String, String> arTags = const {},
   Map<String, dynamic>? tcf,
 }) =>
     {
@@ -89,6 +91,7 @@ Map<String, dynamic> configJson({
       'translations': {
         'en': {
           'bannerDescription': bannerDescription,
+          ...tags,
           'categories': {
             'analytics': {
               'title': 'Analytics cookies',
@@ -98,6 +101,7 @@ Map<String, dynamic> configJson({
         },
         'ar': {
           'bannerDescription': 'نستخدم ملفات تعريف الارتباط.',
+          ...arTags,
           'categories': {
             'analytics': {'title': 'تحليلات', 'description': 'وصف'},
           },

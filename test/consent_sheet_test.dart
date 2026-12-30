@@ -2,6 +2,7 @@ import 'package:consentiq/consentiq.dart';
 import 'package:consentiq/src/attestation.dart';
 import 'package:consentiq/src/consent_sheet.dart'
     show isLightHex, tryParseHexColor;
+import 'package:consentiq/src/consent_tag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -313,6 +314,68 @@ void main() {
         'marketing': false,
         'preferences': false,
         'social': false,
+      });
+    });
+
+    group('category tags', () {
+      Future<List<String>> tagsShown(
+        WidgetTester tester, {
+        Map<String, String> tags = const {},
+        Map<String, String> arTags = const {},
+        String language = 'en',
+      }) async {
+        await pumpApp(
+          tester,
+          server: FakeServer(config: configJson(tags: tags, arTags: arTags)),
+          options: ConsentIQConfig(
+            propertyKey: testPropertyKey,
+            language: language,
+          ),
+        );
+        await tester.tap(find.byType(TextButton));
+        await tester.pumpAndSettle();
+        expect(find.byType(SwitchListTile), findsNWidgets(3));
+        return tester
+            .widgetList<ConsentTag>(find.byType(ConsentTag))
+            .map((tag) => tag.text)
+            .toList();
+      }
+
+      testWidgets('show the essential and non-essential labels',
+          (tester) async {
+        expect(
+          await tagsShown(tester, tags: {
+            'essentialLabel': 'Mandatory',
+            'nonEssentialLabel': 'Your choice',
+          }),
+          ['Mandatory', 'Your choice', 'Your choice'],
+        );
+      });
+
+      testWidgets('a cleared label shows none', (tester) async {
+        expect(
+          await tagsShown(tester, tags: {
+            'essentialLabel': 'Mandatory',
+            'nonEssentialLabel': '',
+          }),
+          ['Mandatory'],
+        );
+      });
+
+      testWidgets('come from the active language', (tester) async {
+        expect(
+          await tagsShown(
+            tester,
+            language: 'ar',
+            tags: {'essentialLabel': 'Mandatory'},
+            arTags: {'essentialLabel': 'مطلوب'},
+          ),
+          ['مطلوب'],
+        );
+      });
+
+      testWidgets('are absent when the server sends none', (tester) async {
+        expect(await tagsShown(tester), isEmpty);
       });
     });
 
