@@ -4,6 +4,9 @@ import 'package:consentiq/consentiq.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
+/// A consent page's token, from its link in the ConsentIQ dashboard.
+const String pageConsentToken = 'YOUR_CONSENT_PAGE_TOKEN';
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final consentIQ = ConsentIQ(
@@ -102,7 +105,34 @@ class HomeScreen extends StatelessWidget {
             onPressed: consentIQ.resetConsent,
             child: const Text('Reset'),
           ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const PageConsentScreen(),
+              ),
+            ),
+            child: const Text('Page consent'),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class PageConsentScreen extends StatelessWidget {
+  const PageConsentScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Page consent')),
+      body: PageConsentForm(
+        token: pageConsentToken,
+        debug: kDebugMode,
+        onRecorded: (recorded) =>
+            debugPrint('page consent recorded: ${recorded.consentId}'),
+        onError: (error) => debugPrint('page consent failed: ${error.code}'),
       ),
     );
   }

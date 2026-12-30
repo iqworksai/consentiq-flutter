@@ -29,6 +29,12 @@ Uri captchaPageUrl(String apiUrl, String propertyKey) =>
     Uri.parse('$apiUrl$captchaPagePath')
         .replace(queryParameters: {'key': propertyKey});
 
+/// The captcha page for a consent page; the token binds each captcha token to
+/// the page's property.
+Uri captchaPageUrlForToken(String apiUrl, String token) =>
+    Uri.parse('$apiUrl$captchaPagePath')
+        .replace(queryParameters: {'token': token});
+
 /// ConsentIQ asks for a captcha when a submission looks automated, whatever
 /// the property's setting.
 bool isCaptchaRequired(Object error) =>
@@ -81,10 +87,11 @@ class CaptchaController {
   static HiddenWebViews get _registry => HiddenWebViews.instance;
   static bool _warnedNoHost = false;
 
-  static CaptchaController forProperty(String apiUrl, String propertyKey) {
-    final page = captchaPageUrl(apiUrl, propertyKey);
-    return _byPage.putIfAbsent(page, () => CaptchaController._(page));
-  }
+  static CaptchaController forProperty(String apiUrl, String propertyKey) =>
+      forPage(captchaPageUrl(apiUrl, propertyKey));
+
+  static CaptchaController forPage(Uri page) =>
+      _byPage.putIfAbsent(page, () => CaptchaController._(page));
 
   @visibleForTesting
   static void resetForTesting() {

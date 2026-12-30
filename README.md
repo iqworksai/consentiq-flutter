@@ -123,6 +123,7 @@ Every write updates local state and the local cache first, then posts to Consent
 - `ConsentIQProvider(consentIQ:, child:)`: an `InheritedNotifier` that exposes the `ConsentIQ`. It also hosts the hidden web view for the [captcha](#captcha) check.
 - `ConsentSheet({child})`: presents the consent sheet as a modal bottom sheet whenever `isSheetVisible` is true, and the TCF page full screen whenever `isTcfVisible` is. Must sit below a `Navigator`. Renders `child` in place.
 - `ConsentGate(category:, child:, placeholder:)`: renders `child` only while `hasConsent(category)` is true, otherwise `placeholder`.
+- `PageConsentForm(token:)`: a consent page's form for a named person. See [Page consent](#page-consent).
 
 The sheet renders the property's title, description and button labels in the active language, links to the cookie notice, and lists each category with a switch. Languages such as Arabic lay out right-to-left.
 
@@ -158,6 +159,85 @@ All callbacks on `ConsentIQConfig` are optional.
 | `onSave(event)` | The visitor saved a custom selection. |
 | `onClose()` | The visitor backed out with the back button, a swipe or a tap outside the sheet. Never fires on accept, reject, save or `hideSheet()`. |
 | `onError(error)` | The SDK recovered from a failure, such as the TCF page failing to load. `error.source` and `error.code` say what failed. A decision ConsentIQ refused for good (`400`, `403`, `404`, `409`, `422`, or any failure under Require CAPTCHA), or a restore refused with `403`, arrives as source `consent`, code `refused`, with the server's words in `error.message`. A property config that could not be fetched (offline, DNS, a server error) arrives as source `config`, code `load`, with the reason in `error.message`. |
+
+## Page consent
+
+Cookie consent is an anonymous choice of categories. Page consent is a named person, by email or phone, agreeing to the items of one of your consent pages under its privacy notice, as the hosted page and the embedded form record it. Each consent page has a token in its dashboard link; give the SDK that token. The page must be attached to your `ios` or `android` property.
+
+### Ready-made form
+
+```dart
+Scaffold(
+  appBar: AppBar(title: const Text('Your privacy')),
+  body: PageConsentForm(
+    token: 'YOUR_CONSENT_PAGE_TOKEN',
+    identifier: user.email, // optional; the person can type it
+    onRecorded: (recorded) => saveConsentId(recorded.consentId),
+    onError: (error) => log(error.code),
+  ),
+)
+```
+
+`PageConsentForm` loads the page and draws its logo and company name, intro, each item with a switch, the consent statement, the privacy notice link, the email or phone field and Accept. Consent is affirmative: every item starts off, required ones included (tagged with the page's own label), and Accept with a required item off shows the page's message and sends nothing. A phone page shows a country picker next to the number, starting at the visitor's country (`defaultCountry`); the chosen country is sent only for a number typed without `+`. When you pass `identifier`, the page's identifier field setting can show it locked (`readonly`) or not at all (`hidden`); without one the field is editable. A change of `token`, `apiUrl`, `identifier` or `identityToken` starts the form over for a new person; a change of `language` keeps the choices. Reject appears only when your organization records refusals. Every label comes from the page, in its language, and right-to-left languages are laid out right to left. When the page requires the notice to be opened, Accept stays off until the system has opened the link. Each opening takes a fresh time, and one more than a day old turns Accept off again until the notice is reopened. If it cannot open it (no browser), the notice stays unopened, the link is shown as text the person can copy, and `onError` receives `browser_unavailable`; on a page that requires the notice the hosted page's link is shown too, to finish there. A hosted page that cannot open is shown the same way. On a TV (Android in television mode: Android TV, Google TV, Fire TV) the form never opens a link, since Android TV's browser stub accepts every web link and opens nothing: it shows the notice link as text to open on a phone, never counts that as opening the notice, and on a page that requires the notice also shows the hosted page's link, so the person reads the notice and consents on their phone. A page the SDK does not draw is shown on a TV as its hosted page's link, unless you pass `onHostedPage`. Errors show the page's own messages, and a recorded consent shows its thank-you text. It also takes `language`, `identityToken`, `propertyKey` and `onHostedPage`.
+
+### Headless
+
+Draw your own form with `PageConsent`:
+
+```dart
+final pageConsent = PageConsent(token: 'YOUR_CONSENT_PAGE_TOKEN');
+final page = await pageConsent.load(); // or load(language: 'hi')
+if (page.requiresHostedPage) {
+  await launchUrl(page.hostedPageUrl, mode: LaunchMode.externalApplication);
+  return;
+}
+// Draw page.items (all off to start), page.statement and page.noticeUrl
+// with page.labels, and collect what the person switched on.
+final recorded = await pageConsent.submit(
+  page,
+  identifier: '98765 43210',
+  consents: switchedOn, // {itemId: bool}, as the person chose
+  noticeOpenedAt: noticeOpenedAt, // when the person opened the notice
+  phoneCountry: chosenCountry, // shown to the person; defaults to defaultCountry
+);
+```
+
+`load()` always asks for a base language code (`hi-IN` asks for `hi`): the `language` you name, or else the device's language unless the page turned the visitor's language off. When the page does not offer that language, it loads once more in the page's default language.
+
+`refuse(page, identifier: ...)` records a refusal, only where `page.recordRefusals` is true. ConsentIQ does not enforce "must open the notice" for an app, so the SDK does: when `page.requireNoticeView` is true, `submit` without `noticeOpenedAt` fails with `notice_not_opened`, as does a time more than a day old or more than a minute ahead of the device clock, which ConsentIQ would drop. On a page that does not require it, such a time is left out. Keep your submit button off until the person has opened `page.noticeUrl`, and pass that time as `noticeOpenedAt`. A refusal needs no notice. Never pre-grant an item for the person, required ones included.
+
+On a phone page, `phoneCountry` (ISO 3166-1 alpha-2) is sent with a number typed without `+`. It defaults to `page.defaultCountry`, the visitor's IP country, so show the country you send and let the person change it; pass `''` to send none. `isoCountries` lists the codes with English names.
+
+Before sending, the SDK also refuses an email or phone of the wrong shape (a phone has 7 to 15 digits, with an optional `+`), a required item not granted, a refusal where refusals are not recorded, and any submission on a page that needs the hosted page (`hosted_page_required`).
+
+A failure throws `PageConsentException`. Decide on its `code`; its `message` is for logs.
+
+| `code` | Meaning |
+| --- | --- |
+| `not_found` | No live consent page has this token. |
+| `required_consent_missing` | A required item was not granted. |
+| `invalid_identifier` | The email or phone number is not valid. |
+| `captcha_failed` | The captcha was not solved. |
+| `delivery_disabled` | Embedded delivery is off for this page. |
+| `refusals_not_recorded` | This organization does not record refusals. |
+| `identity_not_verified` | The identity token did not verify, or the property requires one. |
+| `rate_limited` | Too many submissions; try again later. |
+| `notice_not_opened` | The page requires the notice to be opened, and no `noticeOpenedAt` was given, or one more than a day old or more than a minute ahead. Not sent. |
+| `hosted_page_required` | The page must be completed on the hosted page. Not sent. |
+| `browser_unavailable` | `PageConsentForm` only: the notice or hosted page link could not open. The form shows the link as text. |
+| `refused` | Any other refusal. |
+| `server` | A server error or an unreadable answer. |
+| `network` | No answer. |
+
+Nothing is queued or resent: the person is still on the form and can submit again.
+
+### Pages that go to the hosted page
+
+The SDK draws adult consent for the page's email or phone. It sends the person to the hosted page in the system browser, and lists why in `hostedPageReasons`, when the page collects a child's consent (`childPage`), asks who the consent is for so a parent or guardian can verify (`guardianGate`), or has a required field beyond the email or phone (`requiredFields`). Optional extra fields are not shown or sent. `PageConsentForm` opens the hosted page itself unless you pass `onHostedPage`.
+
+### Captcha and attestation
+
+When the page requires a captcha, or ConsentIQ asks for one, the SDK solves a Turnstile challenge as it does for cookie consent and sends the submission once more. With an `identityToken`, which ConsentIQ accepts without a captcha, the first submission goes unsolved and a captcha is solved only if asked. A page loaded before Require CAPTCHA was turned on is answered once more with a solved captcha. Each request gives up after 25 seconds with `network`. The challenge needs a host: `PageConsentForm` and `ConsentIQProvider` are one. A headless app with neither wraps its screen in `HiddenWebViewHost`. On Android each submission carries a Play Integrity token; on iOS an App Attest proof is added when you pass the property's key as `propertyKey`, since App Attest keys are registered per property.
 
 ## IAB TCF
 
